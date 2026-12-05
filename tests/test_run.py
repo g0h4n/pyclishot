@@ -135,7 +135,27 @@ def test_what_is_typed_is_read_as_utf8():
 )
 def test_what_a_command_leaves_behind_prints_its_last_output(command, lines):
     # the end of the shell is not the end of its terminal
-    assert run(command, 80) == (b"".join(line + b"\r\n" for line in lines), 0)
+    output, status = run(command, 80)
+    # the lines and not the bytes: in a burst of output, the terminal of macOS now and then ends a line with two carriage returns
+    assert (output.split(), status) == (lines, 0) and output.endswith(b"\r\n")
+
+
+@needs_terminal
+@pytest.mark.parametrize("refused", [(signal.SIGCONT,), (signal.SIGHUP, signal.SIGCONT)])
+def test_a_system_that_refuses_to_signal_processes_that_have_ended_is_obeyed(monkeypatch, piped, refused):
+    # macOS: once the end of the terminal has ended all the processes of the command, telling them more is not permitted
+    told = []
+
+    def signal_group(group, number, signal_group=os.killpg):
+        told.append(number)
+        if number in refused:
+            raise PermissionError(1, "Operation not permitted")
+        signal_group(group, number)
+
+    monkeypatch.setattr(os, "killpg", signal_group)
+    piped(b"")
+    assert run("echo done", 80) == (b"done\r\n", 0)
+    assert told == [signal.SIGHUP, signal.SIGCONT]
 
 
 @needs_terminal
@@ -350,7 +370,7 @@ def test_an_interrupt_sent_to_pyclishot_stops_the_command_and_the_picture_is_mad
         assert process.stdout.readline() == b"ready\r\n"
         process.send_signal(signal.SIGINT)
         out, err = process.communicate(timeout=60)
-    assert process.returncode == 0 and b"was stopped by signal 2" in err and b"shot.svg" in out
+    assert b"was stopped by signal 2" in err and b"shot.svg" in out and process.returncode == 0  # what went wrong is told first
     assert ">ready<" in picture(tmp_path) and ">^C<" in picture(tmp_path) and ">end<" not in picture(tmp_path)
 
 

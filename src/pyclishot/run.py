@@ -242,10 +242,11 @@ def run_in_terminal(command: str, cols: int) -> tuple[bytes, int]:
             # A command that still runs is told that its terminal is gone. Where the terminal controls the session, the
             # system does it: it ends the leader, then hangs up the programs in the terminal.
             os.close(terminal)
+            for hangup in () if keyboard else (signal.SIGHUP, signal.SIGCONT):
+                # Nobody is left to tell once the first signal has ended them all: macOS calls it a lack of permission.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(leader, hangup)
             with contextlib.suppress(ProcessLookupError):
-                if not keyboard:
-                    os.killpg(leader, signal.SIGHUP)
-                    os.killpg(leader, signal.SIGCONT)
                 os.kill(leader, signal.SIGKILL)  # whatever was done about the signal of the system
             _, left = os.waitpid(leader, 0)
     # a leader that ended without a word about the shell ended as the shell did: a script that signals its whole group
