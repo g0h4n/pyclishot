@@ -1,0 +1,5 @@
+# raw terminal captures: their bytes are kept as they are
+*.ansi -text
+# the pictures of the examples are compared byte for byte, and pyclishot ends their lines the same way on every system
+*.svg text eol=lf
+*.png binary

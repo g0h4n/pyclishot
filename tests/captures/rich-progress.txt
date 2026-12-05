@@ -1,0 +1,9 @@
+fetch  3 sources, ok
+page  /docs/chapter-1.html  saved (10 kB)
+page  /docs/chapter-3.html  saved (24 kB)
+page  /docs/chapter-5.html  saved (38 kB)
+page  /docs/chapter-7.html  saved (52 kB)
+  Downloading pages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 8/8
+  Building index    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4/4
+done in 1.0s
+bye

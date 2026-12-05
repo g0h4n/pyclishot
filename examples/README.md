@@ -1,0 +1,23 @@
+# Examples
+
+Each folder holds a saved output, and the picture that `pyclishot` draws from it. The tests draw them again and compare.
+
+Run each command in its folder. In a checkout, write `uv run pyclishot` in place of `pyclishot`: the pictures are then drawn by the code of the checkout.
+
+```bash
+# git, in a dark window then in a light one
+pyclishot -o git.png "git log --oneline --graph -8" @git.ansi
+pyclishot -o git-light.png --light "git log --oneline --graph -8" @git.ansi
+
+# unicode: its emoji and its Asian characters are drawn with fonts of your system
+pyclishot -o unicode.png -t "Unicode support — emoji, accents, 日本語, 한국어" "./build-docs.sh" @docs.ansi
+
+# pytest
+pyclishot -o pytest.png --cols 110 --head 6 --tail 3 "pytest --no-header -v tests/test_svg.py" @pytest.ansi
+
+# docker
+pyclishot -o docker.png -t "docker — ghcr.io/pennyw0rth/netexec:latest" \
+    --highlight ghcr.io/pennyw0rth/netexec \
+    "docker pull ghcr.io/pennyw0rth/netexec" @pull.txt \
+    "docker run --rm -it -v nxc:/root/.nxc ghcr.io/pennyw0rth/netexec" @run.ansi
+```

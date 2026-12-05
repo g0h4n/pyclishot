@@ -1,0 +1,10 @@
+*   [33mf271609f[m[33m ([m[1;36mHEAD -> [m[1;32mmain[m[33m)[m Merge pull request #1194 from archidote/feat/wds_mdt
+[31m|[m[32m\[m  
+[31m|[m * [33m1ec78dd8[m Add LDAP discovery
+[31m|[m * [33ma20e0be1[m[33m ([m[1;32mwds-mdt-pure-python-wim[m[33m)[m Add DOWNLOAD_WIM option to wds_mdt
+[31m|[m * [33mcae8df15[m Add nxc.helpers.klist to the PyInstaller hidden imports
+[31m|[m * [33m61bb76a9[m Replace pybit7z with wim-nxc in wds_mdt
+[31m|[m * [33m3e465418[m Fix lock files
+[31m|[m *   [33mf4b35d58[m Merge branch 'main' into feat/wds_mdt
+[31m|[m [33m|[m[34m\[m  
+[31m|[m * [34m|[m [33m85b64146[m Fix lock files

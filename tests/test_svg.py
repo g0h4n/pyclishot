@@ -1,0 +1,158 @@
+"""Drawing of the window."""
+
+import colorsys
+from xml.dom import minidom
+
+import pytest
+
+from pyclishot.svg import build_svg
+from pyclishot.terminal import palette_color
+from pyclishot.theme import ANSI, BUTTONS, CYAN, DARK, FG, GREEN, LIGHT, MUTED, RED, WHITE, luminance
+
+CYAN_SHADE, GREEN_SHADE, MUTED_SHADE, RED_SHADE, WHITE_SHADE = (DARK.shade(color) for color in (CYAN, GREEN, MUTED, RED, WHITE))
+
+
+def texts(svg):
+    return [
+        "".join(node.data for span in text.childNodes for node in ([span] if span.nodeType == span.TEXT_NODE else span.childNodes))
+        for text in minidom.parseString(svg).getElementsByTagName("text")
+    ]
+
+
+def test_window_is_at_least_60_columns_wide():
+    svg, width, height = build_svg([[("short", None, False)]], "title")
+    assert (width, height) == (654, 190)  # 60 columns of 8.428 + 2 x 30 padding + 2 x 44 margin; 40 bar + 24 + 1 line of 22 + 16 + 2 x 44 margin
+    assert svg.startswith(f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"')
+
+
+def test_the_glow_around_the_window_is_drawn_without_a_filter():
+    svg, _, _ = build_svg([[("short", None, False)]], "title")
+    assert "<filter" not in svg and "clip-path" not in svg  # a filter on the whole window made a long picture four times as slow to render
+    shades = [
+        float(node.getAttribute("stroke-opacity")) for node in minidom.parseString(svg).getElementsByTagName("rect") if node.hasAttribute("stroke-opacity")
+    ]
+    # from the window outwards it fades to nothing: no edge shows where it stops, under a window of one line either
+    assert len(shades) > 20 and shades == sorted(shades, reverse=True) and shades[-1] < 0.005
+
+
+def test_window_grows_with_the_text():
+    lines = [[("x" * 100, None, False)], [], [("a", RED, True), ("b" * 119, None, False)]]
+    _, width, height = build_svg(lines, "title")
+    assert (width, height) == (round(120 * 14 * 0.602 + 60) + 88, 40 + 24 + 3 * 22 + 16 + 88)
+
+
+def test_window_grows_with_a_long_title():
+    _, width, _ = build_svg([[("short", None, False)]], "t" * 80)
+    assert width == 810  # 90 before the title + 80 characters of 7.525 + 30 padding + 2 x 44 margin
+
+
+def test_title_subject_is_cyan():
+    svg, _, _ = build_svg([], "git — log")
+    assert f'fill="{MUTED_SHADE}">git — <tspan fill="{CYAN_SHADE}">log</tspan></text>' in svg
+    svg, _, _ = build_svg([], "just a title")
+    assert f'fill="{MUTED_SHADE}">just a title</text>' in svg
+
+
+def test_segments_become_colored_spans():
+    svg, _, _ = build_svg([[("❯ ", GREEN, True), ("ls", WHITE, True)], [], [("plain ", None, False), ("red", RED, False)]], "t")
+    assert f'<tspan fill="{GREEN_SHADE}" font-weight="bold">❯ </tspan><tspan fill="{WHITE_SHADE}" font-weight="bold">ls</tspan>' in svg
+    assert f'<tspan fill="#c9d1d9">plain </tspan><tspan fill="{RED_SHADE}">red</tspan>' in svg
+    assert svg.count('xml:space="preserve"') == 2  # the blank line draws nothing
+
+
+def parts(color):
+    """The red, green and blue of a color, from 0 to 1."""
+    return [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+
+
+def contrast(color, other):
+    """How well a color is told from another one: 1 for the same color, 21 for black and white."""
+    dark, bright = sorted(luminance(*parts(c)) for c in (color, other))
+    return (bright + 0.05) / (dark + 0.05)
+
+
+def test_the_light_theme_draws_dark_text_on_a_white_window():
+    lines = [[("❯ ", GREEN, True), ("ls", WHITE, True)], [("plain ", None, False), ("red", RED, False)]]
+    svg, width, height = build_svg(lines, "git — log", theme=LIGHT)
+    assert (width, height) == build_svg(lines, "git — log")[1:]
+    assert 'rx="12" fill="#ffffff"/>' in svg
+    assert 'fill="#57606a">git — <tspan fill="#1b7c83">log</tspan></text>' in svg
+    assert '<tspan fill="#1a7f37" font-weight="bold">❯ </tspan><tspan fill="#0d1117" font-weight="bold">ls</tspan>' in svg
+    assert '<tspan fill="#24292f">plain </tspan><tspan fill="#cf222e">red</tspan>' in svg
+    # no text has the shade that it has in the dark theme, and only the dots of the title bar are of the same color
+    dark = {*DARK.shades.values(), *DARK.canvas, DARK.border, DARK.title_bar, DARK.separator} - set(BUTTONS)
+    assert not any(color in svg for color in dark) and all(svg.count(color) == 1 for color in BUTTONS)
+
+
+@pytest.mark.parametrize("theme", [DARK, LIGHT])
+def test_each_color_of_a_theme_can_be_read_on_its_window(theme):
+    assert set(theme.shades) == {FG, MUTED, *ANSI}  # a shade for each color that a text can have
+    assert min(contrast(shade, theme.window) for shade in theme.shades.values()) > 4
+    assert contrast(theme.shades[MUTED], theme.title_bar) > 4 and contrast(theme.shades[CYAN], theme.title_bar) > 4
+
+
+def test_in_the_light_theme_a_color_too_pale_to_be_read_on_white_is_darkened():
+    lines = [[("pale", "#d7afff", False), ("white", "#ffffff", False), ("navy", "#00005f", False), ("red", "#d70000", False)]]
+    dark, _, _ = build_svg(lines, "t")
+    assert '<tspan fill="#d7afff">pale</tspan><tspan fill="#ffffff">white</tspan><tspan fill="#00005f">navy</tspan><tspan fill="#d70000">red</tspan>' in dark
+    light, _, _ = build_svg(lines, "t", theme=LIGHT)
+    assert '<tspan fill="#9f40ff">pale</tspan><tspan fill="#777777">white</tspan><tspan fill="#00005f">navy</tspan><tspan fill="#d70000">red</tspan>' in light
+
+
+def test_each_of_the_256_colors_can_be_read_in_the_light_theme_and_keeps_its_hue():
+    for n in range(16, 256):
+        color = palette_color("5", [str(n)])
+        assert DARK.shade(color) == color  # programs choose their colors for a dark screen
+        shade = LIGHT.shade(color)
+        assert contrast(shade, LIGHT.window) > 4.4, (n, color, shade)
+        if contrast(color, LIGHT.window) >= 4.5:
+            assert shade == color
+        else:
+            assert luminance(*parts(shade)) < luminance(*parts(color))
+            (hue, _, saturation), (new_hue, _, _) = (colorsys.rgb_to_hls(*parts(c)) for c in (color, shade))
+            turn = abs(hue - new_hue)
+            assert not saturation or min(turn, 1 - turn) < 0.01, (n, color, shade)  # a gray has no hue to keep
+
+
+def test_text_cannot_break_the_document():
+    # the last two make the renderer drop the rest of the line
+    hostile = "<b> & \"quotes\" 'single' ]]> \x00\x07\x1b[31m " + chr(0xD800) + chr(0xFFFE) + chr(0x85) + chr(0x2029)
+    svg, _, _ = build_svg([[(hostile, None, False)]], hostile + " — " + hostile)
+    shown = "<b> & \"quotes\" 'single' ]]> [31m "
+    assert texts(svg) == [f"{shown} — {shown}", shown]
+    svg.encode("utf-8")
+
+
+FACE, ZHONG, DOTS = "\N{GRINNING FACE}", "\N{CJK UNIFIED IDEOGRAPH-4E2D}", "\N{BRAILLE PATTERN DOTS-124}"
+
+
+def test_a_character_that_the_font_lacks_is_drawn_apart_and_the_text_after_it_keeps_its_column():
+    # another font draws it, at a width of its own: left in the text, it would move what follows, or change its font
+    svg, _, _ = build_svg([[("ab", RED, True), (f"{FACE}cd{DOTS}e", None, False)]], "t")
+    spans = [
+        f'<tspan x="74.0" fill="{RED_SHADE}" font-weight="bold">ab</tspan>',  # 44 margin + 30 padding
+        f'<tspan x="90.86" fill="#c9d1d9">{FACE}</tspan>',  # 2 columns of 8.428 further
+        '<tspan x="107.71" fill="#c9d1d9">cd</tspan>',  # the face takes two columns
+        f'<tspan x="124.57" fill="#c9d1d9">{DOTS}</tspan>',
+        '<tspan x="133.0" fill="#c9d1d9">e</tspan>',
+    ]
+    assert "".join(spans) in svg
+    assert texts(svg)[1] == f"ab{FACE}cd{DOTS}e"
+
+
+def test_text_that_the_font_draws_is_not_placed():
+    svg, _, _ = build_svg([[("caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{BOX DRAWINGS HEAVY HORIZONTAL}", None, False)], [(FACE, None, False)]], "t")
+    assert svg.count("<tspan x=") == 1
+
+
+def test_wide_characters_count_for_two_columns_in_the_width_of_the_window():
+    assert build_svg([[(ZHONG * 50, None, False)]], "t")[1] == build_svg([[("x" * 100, None, False)]], "t")[1]
+    assert build_svg([], ZHONG * 40)[1] == build_svg([], "t" * 80)[1]
+
+
+def test_title_with_a_character_that_the_font_lacks():
+    svg, _, _ = build_svg([], f"{FACE} deploy — prod")
+    assert (
+        f'<tspan x="134.0" fill="{MUTED_SHADE}">{FACE}</tspan><tspan x="149.05" fill="{MUTED_SHADE}"> deploy — </tspan><tspan x="224.3" fill="{CYAN_SHADE}">prod</tspan>'
+        in svg
+    )

@@ -1,0 +1,15 @@
+[1m============================================ test session starts =============================================[0m
+[1mcollecting ... [0m[1mcollected 10 items                                                                                           [0m
+
+tests/test_svg.py::test_window_is_at_least_60_columns_wide [32mPASSED[0m[32m                                      [ 10%][0m
+tests/test_svg.py::test_window_grows_with_the_text [32mPASSED[0m[32m                                              [ 20%][0m
+tests/test_svg.py::test_window_grows_with_a_long_title [32mPASSED[0m[32m                                          [ 30%][0m
+tests/test_svg.py::test_title_subject_is_cyan [32mPASSED[0m[32m                                                   [ 40%][0m
+tests/test_svg.py::test_segments_become_colored_spans [32mPASSED[0m[32m                                           [ 50%][0m
+tests/test_svg.py::test_text_cannot_break_the_document [32mPASSED[0m[32m                                          [ 60%][0m
+tests/test_svg.py::test_a_character_that_the_font_lacks_is_drawn_apart_and_the_text_after_it_keeps_its_column [32mPASSED[0m[32m [ 70%][0m
+tests/test_svg.py::test_text_that_the_font_draws_is_not_placed [32mPASSED[0m[32m                                  [ 80%][0m
+tests/test_svg.py::test_wide_characters_count_for_two_columns_in_the_width_of_the_window [32mPASSED[0m[32m        [ 90%][0m
+tests/test_svg.py::test_title_with_a_character_that_the_font_lacks [32mPASSED[0m[32m                              [100%][0m
+
+[32m============================================= [32m[1m10 passed[0m[32m in 0.08s[0m[32m =============================================[0m

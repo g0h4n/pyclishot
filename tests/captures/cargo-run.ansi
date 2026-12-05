@@ -1,0 +1,4 @@
+[1m[92m   Compiling[0m hello v0.1.0 (/home/user/hello)
+[1m[96m    Building[0m [                             ] 0/1: hello(bin)                                                          [K[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.69s
+[1m[92m     Running[0m `target/debug/hello`
+hello

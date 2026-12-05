@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# build output
+/dist/
+
+# uv / venv
+.venv/
+
+# pictures made while trying the tool (the ones of examples/ stay tracked)
+/*.png
+/*.svg
+/shots/

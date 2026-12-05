@@ -1,0 +1,165 @@
+# pyclishot
+
+Clean screenshots of real terminal output, in one command.
+
+`pyclishot` runs your command, records what it prints with its colors, and draws it in a terminal window, dark or light: a PNG ready to post, with an SVG next to it. There is no window to resize and nothing to crop, and every picture has the same look.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/git/git.png"
+       width="52%" alt="The output of git log drawn by pyclishot">
+  <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/unicode/unicode.png"
+       width="46%" alt="A build log with emoji, accents, Japanese and Korean drawn by pyclishot">
+</p>
+
+## Why pyclishot
+
+- **Simple.** One command runs your program and makes the picture. There is no configuration file, no color scheme to tune and no terminal window to resize.
+- **Light.** One dependency, the [resvg](https://pypi.org/project/resvg-py/) renderer. No browser, no image library and no font to install: about 1,400 lines of Python, in a wheel under 500 kB.
+- **Tested.** More than 350 tests, and a screen emulation that was checked case by case against tmux: the picture shows what a terminal shows, progress bars and cursor moves included.
+- **Reviewed.** The code went through several rounds of adversarial review by Claude Fable 5.2, the Mythos-class model of Anthropic. Each finding was reproduced before it was fixed.
+
+## Install
+
+With Python 3.10 or later:
+
+```bash
+pipx install pyclishot
+# or
+uv tool install pyclishot
+```
+
+There is nothing else to install. `pyclishot` does not use a browser, and its font (DejaVu Sans Mono) ships with the package.
+
+## Use it
+
+```bash
+pyclishot -o git.png "git log --oneline --graph -8"
+```
+
+This runs `git log` and writes two files: `git.png`, the first picture of this page, and `git.svg`.
+
+The command runs in a terminal of its own, so it prints its colors as it does on your screen. You see its output while it runs. If it asks a question you can answer, and Ctrl-C stops the command, not `pyclishot`: the picture shows what was printed until then.
+
+To put several commands in one window, give them one after the other:
+
+```bash
+pyclishot -o repo.png "git status --short" "git log --oneline -3"
+```
+
+### Draw an output you saved
+
+To draw an output without running its command, put `@` and the name of the file that holds the output after the command:
+
+```bash
+pyclishot -o docker.png -t "docker — ghcr.io/pennyw0rth/netexec:latest" \
+    --highlight ghcr.io/pennyw0rth/netexec \
+    "docker pull ghcr.io/pennyw0rth/netexec" @pull.txt \
+    "docker run --rm -it -v nxc:/root/.nxc ghcr.io/pennyw0rth/netexec" @run.ansi
+```
+
+<img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/docker/docker.png"
+     width="100%" alt="A docker pull and a docker run drawn in one window by pyclishot">
+
+Each command is drawn on a line of its own, after a green `❯`. `--highlight` shows a part of these lines in cyan: here, the name of the image in both.
+
+Use this for a command you cannot run again, for an output that comes from another machine, or to edit the output first. One window can mix commands that run and commands with a saved output. The files of all the pictures of this page are in [`examples/`](https://github.com/mpgn/pyclishot/tree/main/examples).
+
+Most programs turn their colors off when their output goes to a file. To save an output with its colors, use one of these:
+
+- the program's own option, such as `--color=always` for git, ls and grep;
+- the `FORCE_COLOR` variable, which many tools read: `FORCE_COLOR=1 mytool > out.ansi 2>&1`;
+- a pseudo-terminal: `script -qc 'mytool' /dev/null > out.ansi` on Linux, `script -q out.ansi mytool` on macOS.
+
+To shorten a long output, delete lines from the file and leave a line that holds only `…` where you cut: it is drawn dimmed.
+
+### A smaller picture
+
+The picture shows all that the command printed, so a long output makes a tall picture. To get a smaller one:
+
+- draw the first lines only: `pyclishot -o help.png --head 20 "mytool --help"` stops after 20 lines of output and marks the cut with a dimmed `…`. The command still runs to its end, with its colors: there is no pipe to `head` to take them away;
+- or the last ones with `--tail 20`, or both ends: `--head 5 --tail 10` draws the first 5 lines, a `…`, then the last 10;
+- make the terminal narrower with `--cols 90`: programs that fit their output to the terminal print shorter lines;
+- to cut somewhere else, save the output, delete lines from the file, and draw it with `@FILE`.
+
+```bash
+pyclishot -o pytest.png --cols 110 --head 6 --tail 3 "pytest --no-header -v tests/test_svg.py"
+```
+
+<img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/pytest/pytest.png"
+     width="100%" alt="The start and the end of a pytest run drawn by pyclishot, with a mark where lines are missing">
+
+### A light window
+
+For a page or a slide with a light background, `--light` draws the same window with dark text on white:
+
+```bash
+pyclishot -o git-light.png --light "git log --oneline --graph -8"
+```
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/git/git-light.png"
+       width="60%" alt="The output of git log drawn by pyclishot in a light window">
+</p>
+
+Programs choose their colors for a dark screen. In a light window, a color that is too pale to be read on white is drawn darker, with the same hue.
+
+### Options
+
+| Option | Effect |
+| --- | --- |
+| `-o FILE`, `--out FILE` | The PNG to write. An SVG with the same name is written next to it. If `FILE` ends in `.svg`, only the SVG is written. |
+| `-t TITLE`, `--title TITLE` | The window title. The part after ` — ` (an em dash between two spaces) is shown in cyan. By default the title is the first command, cut short when the title bar has no room for all of it. |
+| `-H TEXT`, `--highlight TEXT` | Show `TEXT` in cyan where a command contains it: the name of an image or of a host, for example. Only the lines of the commands change, not what they print. Repeat the option to give several texts. Write a text that starts with a dash as `--highlight=--rm`. |
+| `--head N` | Draw the first `N` lines only of what each command prints. A dimmed `…` marks the cut. |
+| `--tail N` | Draw the last `N` lines only. With `--head`, the first lines and the last ones are drawn, with the `…` between them. |
+| `--cols N` | Width of the terminal, in columns: the commands see it, and a longer line goes on at the start of the next one, be it a line of the output or the command itself. Default: 120. |
+| `--scale N` | Size of the PNG. `1` is the natural size. `2`, the default, has twice as many pixels in each direction and stays sharp on high-density screens. |
+| `--light` | Draw a light window: dark text on white. |
+
+### How a command runs
+
+- It is run from the current directory by your shell, the one that `$SHELL` names (`sh` if there is none). Write it as you type it at your prompt, with its pipes and its `&&`.
+- That shell is not an interactive one: the aliases that yours loads for interactive use only are not there.
+- Its terminal is `--cols` columns wide and 50 lines high. Both what it prints normally and its error messages are recorded.
+- It reads what you type. Where nobody types (in a script, in a pipeline, in CI), it reads the input of `pyclishot` instead: `echo y | pyclishot ...` answers a question, and at the end of that input a question gets no answer and does not block the script. A program that asks on the terminal and not on its input, as `ssh` and `sudo` do for a password, has no terminal to ask on there: it fails at once, as in any script that no terminal started. Its output still goes to a terminal, but a program that wants one for its input too refuses to start: `docker run -it` says `the input device is not a TTY`. Write `docker run -t` there.
+- Pagers are off (`PAGER`, `GIT_PAGER` and `MANPAGER` are set to `cat`), and `TERM` is set to `xterm-256color` when it is unset or `dumb`.
+- The recording stops when the command ends. A program that it left running in the background has one more second for what it still prints. Its terminal then closes, as when you close a terminal window: this ends the program, unless it was started to outlive its terminal (`nohup`, `setsid`).
+- An interrupt signal sent to `pyclishot` is passed on to the command as Ctrl-C, and the picture is still made. In a script, this draws a command that never ends: `timeout -s INT 5 pyclishot -o ping.png "ping localhost"`.
+- If it fails, `pyclishot` says so and still makes the picture.
+
+## How the output is drawn
+
+The output is written to a screen as a terminal does it, and the picture shows the lines that this screen ends up with.
+
+- **Progress bars and spinners.** A program that goes back to write over a line, or over the lines above it, shows its last state only: carriage returns, cursor moves and erasures are obeyed, and so are the rows that a program keeps still while the others scroll, as `apt` does for the bar at the bottom of the screen.
+- **Colors.** The 16 ANSI colors use the palette of the window, dark or light. 256-color and 24-bit colors are drawn as they are. In a light window, the ones that are too pale to be read on white are darkened. Bold is kept and dim text is gray. Concealed text is left blank. Background colors, italic, underline and reverse video are not drawn.
+- **Wide characters.** A Chinese, Japanese or Korean character takes two columns, and so do most emoji, as in a terminal.
+- **Links and handles.** In text that has no color of its own, URLs are blue and `@handles` are purple.
+- **Clearing.** When a command clears the screen, the picture shows what was printed after that.
+- **Boxes and trees.** The line-drawing character set that `pstree -G` and older programs switch to is drawn with the box characters of Unicode.
+- **Other escape sequences.** Window titles, hyperlinks and the rest are dropped.
+- **Docker layers.** In a saved output of `docker pull` or `docker push`, each layer keeps one line with its last status.
+- **Size.** The window is as wide as its longest line, and at least 60 columns wide. It is as tall as the output is long: “A smaller picture”, above, tells how to shorten it.
+
+## Limits
+
+- Full-screen programs (htop, vim, less, fzf) do not make a picture. Most of them give the screen back when they quit, so nothing of them is left to draw, and the others lose their background colors.
+- The font of `pyclishot` has no emoji, no Chinese, Japanese or Korean characters, and none of the Braille patterns that many spinners are made of. Such a character is drawn in its place with a font of your system that has it, and as an empty box when no font has it: the same output can give another picture on another machine.
+- An emoji that is made of several characters (a flag, a family, a skin tone) is drawn as its parts, one after the other.
+- On Windows there is no pseudo-terminal. Commands are run by `cmd.exe` with their output in a pipe, and `FORCE_COLOR` and `CLICOLOR_FORCE` are set to ask them for colors. For a program that ignores both, save the output with its colors and use `@FILE`. In PowerShell, write it in quotes, `'@pull.txt'`: an `@` that starts a word has a meaning of its own there. The output is read as UTF-8: text that a program writes in another encoding is not drawn right.
+- The SVG names its font and does not embed it. It looks right only where DejaVu Sans Mono is installed. The PNG has no such limit.
+
+## Development
+
+```bash
+git clone https://github.com/mpgn/pyclishot && cd pyclishot
+uv sync
+uv run pytest
+uv run ruff check
+```
+
+The tests draw the saved outputs of `examples/` and compare the result with the SVG and PNG stored there. After a change to the drawing, draw them again with the commands of [`examples/README.md`](https://github.com/mpgn/pyclishot/blob/main/examples/README.md), look at the new pictures, then commit them.
+
+## License
+
+BSD 2-Clause: see [LICENSE](https://github.com/mpgn/pyclishot/blob/main/LICENSE). The DejaVu Sans Mono fonts in `src/pyclishot/fonts/` keep [their own license](https://github.com/mpgn/pyclishot/blob/main/src/pyclishot/fonts/LICENSE).

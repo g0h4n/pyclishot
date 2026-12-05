@@ -1,0 +1,307 @@
+"""The command line, end to end."""
+
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from html import unescape
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageChops, ImageStat
+
+from pyclishot import __version__, cli
+from pyclishot.cli import main
+from pyclishot.theme import BUTTONS, CYAN, DARK, DIM, LIGHT, WHITE
+
+EXAMPLES = Path(__file__).parent.parent / "examples"
+GIT_OUTPUT = f"@{EXAMPLES / 'git/git.ansi'}"
+GIT = ["git log --oneline --graph -8", GIT_OUTPUT]
+DOCKER = [
+    "-t", "docker — ghcr.io/pennyw0rth/netexec:latest", "--highlight", "ghcr.io/pennyw0rth/netexec",
+    "docker pull ghcr.io/pennyw0rth/netexec", f"@{EXAMPLES / 'docker/pull.txt'}",
+    "docker run --rm -it -v nxc:/root/.nxc ghcr.io/pennyw0rth/netexec", f"@{EXAMPLES / 'docker/run.ansi'}",
+]  # fmt: skip
+PYTEST = ["--cols", "110", "--head", "6", "--tail", "3", "pytest --no-header -v tests/test_svg.py", f"@{EXAMPLES / 'pytest/pytest.ansi'}"]
+UNICODE = ["-t", "Unicode support — emoji, accents, 日本語, 한국어", "./build-docs.sh", f"@{EXAMPLES / 'unicode/docs.ansi'}"]
+SYSTEM_FONTS = ("unicode/unicode",)  # the examples with characters that the font of pyclishot lacks: each machine draws them with its own fonts
+PYTHON = f'"{sys.executable}"'
+LEAVE_A_TRACE = f"{PYTHON} -c \"open('ran', 'w')\""  # a command that creates the file "ran"
+WIDE = ["--cols", "1000"]  # a terminal where a command stays on one line, however long the path of Python is
+
+
+def close_to(pixel, color, tolerance=12):
+    return all(abs(a - int(color[i : i + 2], 16)) <= tolerance for a, i in zip(pixel[:3], (1, 3, 5), strict=True))
+
+
+def shown(svg_path):
+    """The text lines of the window, title first."""
+    return [unescape(re.sub(r"<[^>]+>", "", line)) for line in svg_path.read_text(encoding="utf-8").split("\n") if line.startswith("<text")]
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [("git/git", GIT), ("git/git-light", ["--light", *GIT]), ("docker/docker", DOCKER), ("pytest/pytest", PYTEST), ("unicode/unicode", UNICODE)],
+)
+def test_examples_are_reproduced(tmp_path, capsys, name, args):
+    out = tmp_path / "shot.png"
+    main(["-o", str(out), *args])
+    assert out.with_suffix(".svg").read_bytes() == (EXAMPLES / f"{name}.svg").read_bytes()
+    with Image.open(out) as png, Image.open(EXAMPLES / f"{name}.png") as expected:
+        assert png.size == expected.size
+        assert capsys.readouterr().out.splitlines() == [f"{out} {png.width}x{png.height}"]
+        # the rasterizer may round differently from one platform to another: compare with a tolerance
+        assert name in SYSTEM_FONTS or max(ImageStat.Stat(ImageChops.difference(png.convert("RGB"), expected.convert("RGB"))).mean) < 1
+
+
+def test_png_shows_the_window_and_its_text(tmp_path):
+    out = tmp_path / "shot.png"
+    main(["-o", str(out), "--scale", "1", *GIT])
+    with Image.open(out) as png:
+        assert png.size == (822, 410)
+        rgb = png.convert("RGB")
+    assert close_to(rgb.getpixel((2, 2)), "#05070b")  # canvas
+    assert close_to(rgb.getpixel((400, 300)), "#0d1117", 4)  # window
+    assert close_to(rgb.getpixel((66, 64)), "#f85149", 4)  # first dot of the title bar
+    # the glyphs are drawn: the green prompt, and the bold white command after it
+    prompt = [rgb.getpixel((x, y)) for x in range(74, 84) for y in range(108, 126)]
+    command = [rgb.getpixel((x, y)) for x in range(91, 320) for y in range(108, 126)]
+    assert any(close_to(pixel, "#56d364", 40) for pixel in prompt)
+    assert any(close_to(pixel, "#e6edf3", 40) for pixel in command)
+
+
+def test_light_draws_the_same_window_with_dark_text_on_white(tmp_path):
+    out = tmp_path / "shot.png"
+    main(["-o", str(out), "--scale", "1", "--light", *GIT])
+    with Image.open(out) as png:
+        assert png.size == (822, 410)
+        rgb = png.convert("RGB")
+    assert close_to(rgb.getpixel((2, 2)), LIGHT.canvas[0])
+    assert close_to(rgb.getpixel((400, 300)), "#ffffff", 4)  # window
+    assert close_to(rgb.getpixel((66, 64)), BUTTONS[0], 4)  # the dots of the title bar keep their colors
+    command = [rgb.getpixel((x, y)) for x in range(91, 320) for y in range(108, 126)]
+    assert any(close_to(pixel, LIGHT.shade(WHITE), 40) for pixel in command)
+    # the same text at the same places: only the colors differ
+    main(["-o", str(tmp_path / "dark.svg"), *GIT])
+    light, dark = (re.sub(r"#[0-9a-f]{6}", "", (tmp_path / name).read_text(encoding="utf-8")) for name in ("shot.svg", "dark.svg"))
+    assert light == dark
+
+
+def test_scale_sets_the_pixel_density(tmp_path):
+    for scale, size in (("1", (822, 410)), ("3", (2466, 1230)), ("1.5", (1233, 615))):
+        out = tmp_path / f"shot-{scale}.png"
+        main(["-o", str(out), "--scale", scale, *GIT])
+        with Image.open(out) as png:
+            assert png.size == size
+
+
+def test_a_text_of_the_commands_is_highlighted_and_the_option_has_a_short_form(tmp_path):
+    for option in ("-H", "--highlight"):
+        main(["-o", str(tmp_path / f"shot{option}.svg"), option, "log", option, "-8", *GIT])
+    svg = (tmp_path / "shot-H.svg").read_text(encoding="utf-8")
+    assert svg == (tmp_path / "shot--highlight.svg").read_text(encoding="utf-8")
+    command = next(line for line in svg.split("\n") if "❯" in line)
+    assert re.findall(rf'<tspan fill="{DARK.shade(CYAN)}" font-weight="bold">([^<]*)</tspan>', command) == ["log", "-8"]
+
+
+def test_svg_name_writes_the_svg_only(tmp_path, capsys):
+    out = tmp_path / "shot.svg"
+    main(["-o", str(out), *GIT])
+    assert out.read_bytes() == (EXAMPLES / "git/git.svg").read_bytes()
+    assert [p.name for p in tmp_path.iterdir()] == ["shot.svg"]
+    assert capsys.readouterr().out.splitlines() == [str(out)]
+
+
+def test_a_command_is_run_and_drawn_with_its_output(tmp_path, capfd):
+    out = tmp_path / "shot.svg"
+    main(["-o", str(out), "-t", "answer", *WIDE, f'{PYTHON} -c "print(6 * 7)"'])
+    assert shown(out) == ["answer", f'❯ {PYTHON} -c "print(6 * 7)"', "42"]
+    assert capfd.readouterr().out.split() == ["42", str(out)]
+
+
+def test_saved_outputs_and_commands_mix_in_order(tmp_path):
+    (tmp_path / "saved.txt").write_text("from the file\n")
+    out = tmp_path / "shot.svg"
+    main(["-o", str(out), "-t", "t", *WIDE, "first", f"@{tmp_path / 'saved.txt'}", f'{PYTHON} -c "print(6 * 7)"', "last", f"@{tmp_path / 'saved.txt'}"])
+    assert [line for line in shown(out) if "python" not in line.lower()] == ["t", "❯ first", "from the file", "42", "❯ last", "from the file"]
+
+
+def test_a_command_with_a_saved_output_is_not_run(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "saved.txt").write_text("from the file\n")
+    main(["-o", "shot.svg", LEAVE_A_TRACE, "@saved.txt"])
+    assert not (tmp_path / "ran").exists()
+    main(["-o", "shot.svg", LEAVE_A_TRACE])
+    assert (tmp_path / "ran").exists()
+
+
+def test_a_line_that_a_command_draws_again_shows_its_last_state(tmp_path):
+    script = tmp_path / "progress.py"
+    script.write_text('print("step 1\\nworking 10%\\rworking 50%\\rdone       \\n\\x1b[2A\\x1b[2Kstep one\\n")\n')
+    main(["-o", str(tmp_path / "shot.svg"), "-t", "t", f'{PYTHON} "{script}"'])
+    assert shown(tmp_path / "shot.svg")[-2:] == ["step one", "done"]
+
+
+def test_failing_command_is_drawn_and_reported(tmp_path, capfd):
+    out = tmp_path / "shot.svg"
+    command = f'{PYTHON} -c "import sys; print(1); sys.exit(3)"'
+    main(["-o", str(out), "-t", "t", command])
+    assert shown(out)[-1] == "1"
+    assert f"pyclishot: {command!r} ended with status 3" in capfd.readouterr().err
+
+
+def test_title_defaults_to_the_first_command(tmp_path):
+    out = tmp_path / "shot.svg"
+    main(["-o", str(out), " git  log\t-3 ", GIT_OUTPUT, "git status", GIT_OUTPUT])
+    assert shown(out)[:2] == ["git log -3", "❯  git  log\t-3"]  # on one line, with single spaces
+
+
+def test_head_keeps_the_first_lines_of_what_each_command_prints(tmp_path, capfd):
+    out = tmp_path / "shot.svg"
+    count = f"{PYTHON} -c \"for i in range(1, 8): print('line', i)\""
+    main(["-o", str(out), "-t", "t", *WIDE, "--head", "3", count, "git log", GIT_OUTPUT])
+    lines = shown(out)
+    assert lines[:7] == ["t", f"❯ {count}", "line 1", "line 2", "line 3", "…", "❯ git log"] and lines[10:] == ["…"]
+    assert f'<tspan fill="{DARK.shade(DIM)}">…</tspan>' in out.read_text(encoding="utf-8")
+    assert "line 7" in capfd.readouterr().out  # the command runs to its end, and all that it prints is shown while it runs
+    main(["-o", str(out), "-t", "t", *WIDE, "--tail", "2", count])
+    assert shown(out)[2:] == ["…", "line 6", "line 7"]
+    main(["-o", str(out), "-t", "t", *WIDE, "--head", "2", "--tail", "1", count])
+    assert shown(out)[2:] == ["line 1", "line 2", "…", "line 7"]
+
+
+def test_a_command_too_long_for_the_title_bar_is_cut_there(tmp_path):
+    out, saved = tmp_path / "shot.svg", tmp_path / "saved.txt"
+    saved.write_text("ok\n")
+    command = "echo " + "x" * 200
+    main(["-o", str(out), "--cols", "80", command, f"@{saved}"])
+    title, *lines = shown(out)
+    assert title == command[:80] + "…" and lines == ["❯ " + command[:78], command[78:158], command[158:], "ok"]
+    # the window is as wide as its 80 columns of text: the title did not widen it, and ends before its right padding
+    width = int(re.search(r'<svg [^>]*width="(\d+)"', out.read_text(encoding="utf-8"))[1])
+    assert width == round(80 * 14 * 0.602 + 60) + 88
+    assert 44 + 90 + 81 * 12.5 * 0.602 <= width - 44 - 30
+    main(["-o", str(out), "--cols", "80", "-t", "t" * 200, command, f"@{saved}"])  # a title that is asked for is kept whole
+    assert shown(out)[0] == "t" * 200
+
+
+def test_carriage_returns_of_the_file_are_seen(tmp_path):
+    saved = tmp_path / "progress.txt"
+    saved.write_bytes(b"10%\r50%\r100%\r\ndone\r\n")
+    main(["-o", str(tmp_path / "shot.svg"), "-t", "t", "cmd", f"@{saved}"])
+    assert shown(tmp_path / "shot.svg") == ["t", "❯ cmd", "100%", "done"]
+
+
+@pytest.mark.parametrize(
+    "data", ["héllo ❯ wörld".encode(), b"\xef\xbb\xbf" + "héllo ❯ wörld".encode(), "héllo ❯ wörld".encode("utf-16"), b"h\xe9llo \xe2\x9d\xaf w\xf6rld"]
+)
+def test_encodings_of_saved_outputs(tmp_path, data):
+    saved = tmp_path / "saved.txt"
+    saved.write_bytes(data)
+    main(["-o", str(tmp_path / "shot.svg"), "-t", "t", "cmd", f"@{saved}"])
+    assert shown(tmp_path / "shot.svg")[-1] in ("héllo ❯ wörld", "h\N{REPLACEMENT CHARACTER}llo ❯ w\N{REPLACEMENT CHARACTER}rld")
+
+
+def test_a_saved_output_loses_the_nul_that_a_terminal_echoed_at_its_start(tmp_path):
+    saved = tmp_path / "saved.txt"
+    saved.write_bytes(b"^@usage: tool [-h]\ngit show HEAD^@\n^@ kept\n")
+    main(["-o", str(tmp_path / "shot.svg"), "-t", "t", "cmd", f"@{saved}"])
+    assert shown(tmp_path / "shot.svg")[2:] == ["usage: tool [-h]", "git show HEAD^@", "^@ kept"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the command is written for sh")
+def test_what_a_command_prints_is_read_as_a_terminal_reads_it(tmp_path):
+    # the two bytes that start a file saved by Windows PowerShell mean nothing in the output of a command
+    main(["-o", str(tmp_path / "shot.svg"), "-t", "t", "printf '\\377\\376ab\\n'"])
+    assert shown(tmp_path / "shot.svg")[-1].endswith("ab")
+
+
+def test_ctrl_c_while_the_picture_is_drawn_ends_without_a_traceback(tmp_path, monkeypatch):
+    def interrupted(*_, **__):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "build_svg", interrupted)
+    with pytest.raises(SystemExit) as exit_info:
+        main(["-o", str(tmp_path / "shot.svg"), "cmd", GIT_OUTPUT])
+    assert exit_info.value.code == 130
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a directory that cannot be written")
+def test_a_directory_that_cannot_be_written_is_found_before_anything_runs(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "locked").mkdir(mode=0o555)
+    (tmp_path / "old.svg").touch(mode=0o444)
+    for name in ("locked/x.png", "old.svg"):
+        with pytest.raises(SystemExit) as exit_info:
+            main(["-o", name, LEAVE_A_TRACE])
+        assert exit_info.value.code == f"pyclishot: error: cannot write {Path(name).with_suffix('.svg')}: permission denied"
+    assert not (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "message"),
+    [
+        (["-o", "x.jpg", LEAVE_A_TRACE], 2, "the output file must end in .png or .svg: x.jpg"),
+        (["-o", "x.png", "--cols", "0", LEAVE_A_TRACE], 2, "expected a positive integer, got '0'"),
+        (["-o", "x.png", "--head", "0", LEAVE_A_TRACE], 2, "expected a positive integer, got '0'"),
+        (["-o", "x.png", "--head", "2.5", LEAVE_A_TRACE], 2, "expected a positive integer, got '2.5'"),
+        (["-o", "x.png", "--tail", "-1", LEAVE_A_TRACE], 2, "expected a positive integer, got '-1'"),
+        (["-o", "x.png", "--cols", "65536", LEAVE_A_TRACE], 2, "expected 65535 at most, got '65536'"),
+        (["-o", "taken.svg", LEAVE_A_TRACE], "pyclishot: error: cannot write taken.svg: it is a directory", ""),
+        (["-o", "photo.png", LEAVE_A_TRACE], "pyclishot: error: cannot write photo.png: it is a directory", ""),
+        (["-o", "x.png", "--scale", "nan", LEAVE_A_TRACE], 2, "expected a positive number, got 'nan'"),
+        (["-o", "x.png", "--scale", "1e308", LEAVE_A_TRACE], 2, "expected 100 at most, got '1e308'"),
+        (["-o", "x.png", "@saved.txt"], 2, "@saved.txt must come right after the command whose output it holds"),
+        (["-o", "x.png", LEAVE_A_TRACE, "@saved.txt", "@more.txt"], 2, "@more.txt must come right after the command whose output it holds"),
+        (["-o", "x.png", LEAVE_A_TRACE, "@"], 2, "@ must be followed by a file name"),
+        (
+            ["-o", "x.png", LEAVE_A_TRACE, "saved.txt"],
+            2,
+            "saved.txt is a file, not a command: to draw it as the output of a command, write the command then @saved.txt",
+        ),
+        (["-o", "x.png", LEAVE_A_TRACE, "cmd", "@missing.txt"], "pyclishot: error: cannot read missing.txt: No such file or directory", ""),
+        (["-o", "missing/x.png", LEAVE_A_TRACE], "pyclishot: error: cannot write {}: missing is not a directory".format(Path("missing/x.svg")), ""),
+        (
+            ["-o", "x.png", "--scale", "50", "cmd", GIT_OUTPUT],
+            "pyclishot: error: the picture would be 41100x20500 pixels: lower --scale or shorten the output",
+            "",
+        ),
+    ],
+)
+def test_errors_are_reported_without_a_traceback_and_before_anything_runs(tmp_path, monkeypatch, capsys, args, code, message):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "saved.txt").write_text("saved\n")
+    (tmp_path / "taken.svg").mkdir()
+    (tmp_path / "photo.png").mkdir()
+    with pytest.raises(SystemExit) as exit_info:
+        main(args)
+    assert exit_info.value.code == code
+    assert message in capsys.readouterr().err
+    assert not [path for path in tmp_path.glob("*.png") if path.is_file()] and not (tmp_path / "ran").exists()
+
+
+def test_help_is_printed_where_the_encoding_lacks_one_of_its_characters():
+    env = {**os.environ, "PYTHONIOENCODING": "ascii"}
+    done = subprocess.run([sys.executable, "-m", "pyclishot", "--help"], capture_output=True, env=env, check=False)
+    assert done.returncode == 0 and b"examples:" in done.stdout and done.stderr == b""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no interrupt signal to send on Windows")
+def test_an_interrupt_ends_pyclishot_while_the_picture_is_rendered(tmp_path):
+    (tmp_path / "long.txt").write_text("a line of the output\n" * 600)
+    out = tmp_path / "shot.png"
+    with subprocess.Popen([sys.executable, "-m", "pyclishot", "-o", str(out), "--scale", "3", "cmd", f"@{tmp_path / 'long.txt'}"]) as process:
+        while not out.with_suffix(".svg").exists() and process.poll() is None:  # the SVG is written, then the PNG is rendered
+            time.sleep(0.01)
+        time.sleep(0.2)
+        start = time.monotonic()
+        process.send_signal(signal.SIGINT)
+        assert process.wait(timeout=60) in (-signal.SIGINT, 130)
+    assert time.monotonic() - start < 2 and not out.exists()
+
+
+def test_module_and_version():
+    result = subprocess.run([sys.executable, "-m", "pyclishot", "--version"], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == f"pyclishot {__version__}"

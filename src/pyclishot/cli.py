@@ -1,0 +1,213 @@
+"""Command line interface."""
+
+import argparse
+import contextlib
+import math
+import os
+import shutil
+import signal
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from . import __version__
+from .render import png_size, svg_to_png
+from .run import handled, run, show
+from .svg import build_svg
+from .terminal import window
+from .theme import DARK, LIGHT
+
+MAX_PIXELS = 100_000_000  # refuse to rasterize more than this: memory and time grow with the pixel count
+MAX_COLS = 65535  # the widest terminal that the system can tell a program about
+MAX_SCALE = 100  # the smallest window is over the limit of pixels well before
+
+USAGE = "%(prog)s -o FILE [-t TITLE] [-H TEXT]... [--head N] [--tail N] [--cols N] [--scale N] [--light] COMMAND [@FILE] [COMMAND [@FILE]]..."
+EXAMPLES = """\
+examples:
+  pyclishot -o git.png "git log --oneline --graph -8"
+  pyclishot -o scan.png -t "nmap — lab" "nmap -sV 10.0.0.5" @scan.txt
+"""
+
+
+def positive(kind: Callable[[str], float], name: str, most: float = math.inf) -> Callable[[str], float]:
+    def convert(value: str) -> float:
+        try:
+            number = kind(value)
+        except ValueError:
+            number = 0
+        if not 0 < number < math.inf:
+            raise argparse.ArgumentTypeError(f"expected a positive {name}, got {value!r}")
+        if number > most:
+            raise argparse.ArgumentTypeError(f"expected {most} at most, got {value!r}")
+        return number
+
+    return convert
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="pyclishot",
+        usage=USAGE,
+        description="Run commands and draw what they print as a PNG screenshot of a terminal window.",
+        epilog=EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("-o", "--out", required=True, metavar="FILE", help="output PNG, an SVG is written next to it (with a .svg name, only the SVG is written)")
+    p.add_argument("-t", "--title", help='window title, e.g. "git — log": the part after " — " is cyan (default: the first command)')
+    p.add_argument(
+        "-H",
+        "--highlight",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="text shown in cyan where a command contains it, e.g. an image name (repeatable; a text that starts with a dash is written --highlight=TEXT)",
+    )
+    p.add_argument("--head", type=positive(int, "integer"), metavar="N", help="draw the first N lines only of what each command prints")
+    p.add_argument("--tail", type=positive(int, "integer"), metavar="N", help="draw the last N lines only; with --head, the first lines and the last ones")
+    p.add_argument(
+        "--cols",
+        type=positive(int, "integer", MAX_COLS),
+        default=120,
+        metavar="N",
+        help="width of the terminal: the commands see it, and longer lines wrap (default: 120)",
+    )
+    p.add_argument("--scale", type=positive(float, "number", MAX_SCALE), default=2, metavar="N", help="PNG pixels per SVG unit (default: 2)")
+    p.add_argument("--light", action="store_true", help="draw a light window: dark text on white")
+    p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
+    p.add_argument(
+        "blocks",
+        nargs="+",
+        metavar="COMMAND [@FILE]",
+        help="a command, run by your shell and drawn with what it prints; with @FILE after it, the command is not run and FILE holds its output",
+    )
+    return p
+
+
+def parse_blocks(parser: argparse.ArgumentParser, items: Sequence[str]) -> list[tuple[str, str | None]]:
+    """Pair each command with the file given after it as @FILE, if any."""
+    blocks: list[tuple[str, str | None]] = []
+    for item in items:
+        if item.startswith("@"):
+            if item == "@":
+                parser.error("@ must be followed by a file name")
+            if not blocks or blocks[-1][1] is not None:
+                parser.error(f"{item} must come right after the command whose output it holds")
+            blocks[-1] = (blocks[-1][0], item[1:])
+        elif os.path.isfile(item) and shutil.which(item) is None:
+            parser.error(f"{item} is a file, not a command: to draw it as the output of a command, write the command then @{item}")
+        else:
+            blocks.append((item, None))
+    return blocks
+
+
+def saved(data: bytes) -> str:
+    """The text of an output that was saved in a file."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16, as written by a redirection in Windows PowerShell 5
+        text = data.decode("utf-16", errors="replace")
+    else:
+        text = data.decode("utf-8-sig", errors="replace")
+    return text.removeprefix("^@")  # the NUL that a capture of `docker run -it` starts with, as the terminal echoed it
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"pyclishot: error: {message}")
+
+
+def say(line: str = "") -> None:
+    """Write a line on the standard output. That nobody reads it is not an error."""
+    if sys.stdout is not None:
+        show((line + os.linesep).encode(sys.stdout.encoding or "utf-8", errors="replace"))
+
+
+def warn(line: str) -> None:
+    """Write a line on the standard error. That nobody reads it is not an error."""
+    if sys.stderr is None:  # closed when pyclishot started: print() would write on the standard output instead
+        return
+    try:
+        print(line, file=sys.stderr, flush=True)
+    except OSError:  # what could not be written is not tried again when pyclishot ends
+        with open(os.devnull, "w") as nowhere:
+            os.dup2(nowhere.fileno(), sys.stderr.fileno())
+
+
+def record(command: str, cols: int) -> str:
+    """Run a command and return what it printed."""
+    try:
+        output, status = run(command, cols)
+    except OSError as e:
+        fail(f"cannot run {command!r}: {e.strerror or e}")
+    if output and not output.endswith(b"\n"):
+        say()
+    if status:
+        warn(f"pyclishot: {command!r} " + (f"ended with status {status}" if status > 0 else f"was stopped by signal {-status}"))
+    return output.decode("utf-8", errors="replace")
+
+
+def writable(path: Path) -> None:
+    """Stop here if the file `path` cannot be written, rather than once the commands have run."""
+    if not path.parent.is_dir():
+        fail(f"cannot write {path}: {path.parent} is not a directory")
+    if path.is_dir():
+        fail(f"cannot write {path}: it is a directory")
+    if not os.access(path if path.exists() else path.parent, os.W_OK):
+        fail(f"cannot write {path}: permission denied")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    if sys.stdout is not None:
+        with contextlib.suppress(AttributeError, OSError, ValueError):  # not a text file of Python
+            sys.stdout.reconfigure(errors="replace")  # the help is printed too where the encoding lacks one of its characters
+    try:
+        draw(argv)
+    except KeyboardInterrupt:  # Ctrl-C while no command runs
+        raise SystemExit(130) from None
+
+
+def draw(argv: Sequence[str] | None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    blocks = parse_blocks(parser, args.blocks)
+    out = Path(args.out)
+    kind = out.suffix.lower()
+    if kind not in (".png", ".svg"):
+        parser.error(f"the output file must end in .png or .svg: {args.out}")
+    svg_path = out if kind == ".svg" else out.with_suffix(".svg")
+
+    # what can fail is checked before a command runs
+    for path in dict.fromkeys([svg_path, out]):
+        writable(path)
+    outputs: list[str | None] = []
+    for _, path in blocks:
+        try:
+            outputs.append(None if path is None else saved(Path(path).read_bytes()))  # bytes: text mode would turn the carriage returns into line feeds
+        except OSError as e:
+            fail(f"cannot read {path}: {e.strerror}")
+    shown = [(command, record(command, args.cols) if output is None else output) for (command, _), output in zip(blocks, outputs, strict=True)]
+
+    lines = window(shown, args.highlight, args.cols, args.head, args.tail)
+    theme = LIGHT if args.light else DARK
+    if args.title is None:  # the first command, on one line and cut to the width of the window
+        svg, width, height = build_svg(lines, " ".join(blocks[0][0].split()), fit=True, theme=theme)
+    else:
+        svg, width, height = build_svg(lines, args.title, theme=theme)
+    try:
+        svg_path.write_text(svg, encoding="utf-8", newline="\n")
+    except OSError as e:
+        fail(f"cannot write {svg_path}: {e.strerror}")
+    if kind == ".svg":
+        say(str(svg_path))
+        return
+
+    size = round(width * args.scale), round(height * args.scale)
+    if size[0] * size[1] > MAX_PIXELS:
+        fail(f"the picture would be {size[0]}x{size[1]} pixels: lower --scale or shorten the output")
+    try:
+        with handled({"SIGINT": signal.SIG_DFL}):  # the renderer does not look at what Python was told: Ctrl-C ends pyclishot at once
+            png = svg_to_png(svg, args.scale)
+    except ValueError as e:
+        fail(f"cannot render {svg_path}: {e}")
+    try:
+        out.write_bytes(png)
+    except OSError as e:
+        fail(f"cannot write {out}: {e.strerror}")
+    say("{} {}x{}".format(out, *png_size(png)))

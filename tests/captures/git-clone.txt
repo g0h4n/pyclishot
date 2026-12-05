@@ -1,0 +1,7 @@
+Cloning into 'demo'...
+remote: Enumerating objects: 714, done.
+remote: Counting objects: 100% (714/714), done.
+remote: Compressing objects: 100% (634/634), done.
+remote: Total 714 (delta 479), reused 0 (delta 0), pack-reused 0
+Receiving objects: 100% (714/714), 866.21 KiB | 6.19 MiB/s, done.
+Resolving deltas: 100% (479/479), done.

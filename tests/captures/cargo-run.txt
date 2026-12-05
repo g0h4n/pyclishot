@@ -1,0 +1,4 @@
+   Compiling hello v0.1.0 (/home/user/hello)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.69s
+     Running `target/debug/hello`
+hello

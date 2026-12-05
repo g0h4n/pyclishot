@@ -1,0 +1,482 @@
+"""From a raw capture to the lines shown in the window."""
+
+from pathlib import Path
+
+import pytest
+
+from pyclishot.terminal import ROWS, Screen, output_lines, prompt_line, window
+from pyclishot.theme import BLUE, CYAN, DIM, FG, GREEN, PURPLE, RED, WHITE, YELLOW
+
+CAPTURES = Path(__file__).parent / "captures"
+ACUTE = "\N{COMBINING ACUTE ACCENT}"
+ZHONG, WEN, FACE = "\N{CJK UNIFIED IDEOGRAPH-4E2D}", "\N{CJK UNIFIED IDEOGRAPH-6587}", "\N{GRINNING FACE}"  # wide characters
+
+
+def plain(raw, cols=120):
+    return ["".join(text for text, _, _ in line) for line in output_lines(raw, cols)]
+
+
+def small(raw):
+    """The lines of a screen 10 columns wide and 6 lines high, with the ones that scrolled off its top."""
+    screen = Screen(10, 6)
+    screen.feed(raw)
+    return ["".join(text for text, _, _ in line) for line in screen.shown()]
+
+
+# Every expected screen of this table is the one that tmux 3.2a shows for the same bytes.
+LIKE_A_TERMINAL = {
+    # the cursor moves, and what is written next replaces what is there
+    "carriage return": ("abcdef\rXY", ["XYcdef"]),
+    "backspace": ("abc\b\bX", ["aXc"]),
+    "backspace at the first column": ("\b\bab", ["ab"]),
+    "erasing typed characters": ("abc\b \b\b \bX", ["aX"]),
+    "tabs": ("a\tb\tc\td", ["a       bc", "d"]),
+    "tab near the end": ("abcdefgh\tX", ["abcdefgh X"]),
+    "tab erases nothing": ("abcdefghij\ra\tX", ["abcdefghXj"]),
+    "vertical tab": ("abc\x0bdef", ["abc", "   def"]),
+    "form feed": ("abc\x0cdef", ["abc", "   def"]),
+    "up": ("a\nb\nc\x1b[2AX", ["aX", "b", "c"]),
+    "up stops at the top": ("a\nb\x1b[9AX", ["aX", "b"]),
+    "down": ("abc\x1b[2BX", ["abc", "", "   X"]),
+    "forward": ("a\x1b[3CX", ["a   X"]),
+    "forward stops at the end": ("abc\x1b[99CX", ["abc      X"]),
+    "back": ("abcdef\x1b[4DX", ["abXdef"]),
+    "back stops at the start": ("abc\x1b[99DX", ["Xbc"]),
+    "next line": ("abc\x1b[EX", ["abc", "X"]),
+    "previous line": ("abc\ndef\x1b[FX", ["Xbc", "def"]),
+    "column": ("abcdef\x1b[3GX", ["abXdef"]),
+    "column 0 is column 1": ("abc\x1b[0GX", ["Xbc"]),
+    "column past the end": ("abc\x1b[99GX", ["abc      X"]),
+    "column, other form": ("abcdef\x1b[3`X", ["abXdef"]),
+    "line": ("a\nb\nc\x1b[2dX", ["a", "bX", "c"]),
+    "position": ("abc\ndef\x1b[1;2HX", ["aXc", "def"]),
+    "position, other form": ("abc\ndef\x1b[1;2fX", ["aXc", "def"]),
+    "position without numbers": ("abc\ndef\x1b[HX", ["Xbc", "def"]),
+    "position with zeros": ("abc\ndef\x1b[0;0HX", ["Xbc", "def"]),
+    "position with a line only": ("abc\ndef\x1b[1HX", ["Xbc", "def"]),
+    "position with a column only": ("abc\ndef\x1b[;3HX", ["abX", "def"]),
+    "position past the screen": ("abc\x1b[99;99HX", ["abc", "", "", "", "", "         X"]),
+    "index": ("abc\x1bDdef", ["abc", "   def"]),
+    "new line": ("abc\x1bEdef", ["abc", "def"]),
+    "reverse index": ("a\nb\nc\x1bMX", ["a", "bX", "c"]),
+    "reverse index at the top": ("abc\ndef\x1b[H\x1bMX", ["X", "abc", "def"]),
+    "reverse index at the top pushes the last line out": ("1\n2\n3\n4\n5\n6\x1b[H\x1bMX", ["X", "1", "2", "3", "4", "5"]),
+    "save and restore": ("ab\x1b7\ncd\x1b8X", ["abX", "cd"]),
+    "save and restore, other form": ("ab\x1b[s\ncd\x1b[uX", ["abX", "cd"]),
+    "both forms share what they save": ("ab\x1b[s\ncd\x1b8X", ["abX", "cd"]),
+    "restore without save": ("abc\ndef\x1b8X", ["Xbc", "def"]),
+    "repeat": ("ab\x1b[3bc", ["abbbbc"]),
+    "repeat stops at the end of the line": ("abcdefgh-\x1b[4bX", ["abcdefgh--", "X"]),
+    "repeat of nothing": ("\x1b[3bX", ["X"]),
+    "repeat after a move": ("ab\x1b[1G\x1b[2bX", ["Xb"]),
+    # erasing
+    "erase to the end of the line": ("abcdef\x1b[3G\x1b[KX", ["abX"]),
+    "erase to the end of the line, with 0": ("abcdef\x1b[3G\x1b[0KX", ["abX"]),
+    "erase the start of the line": ("abcdef\x1b[3G\x1b[1KX", ["  Xdef"]),
+    "erase the line": ("abcdef\x1b[3G\x1b[2KX", ["  X"]),
+    "erase to the end of the screen": ("aaa\nbbb\nccc\x1b[2;2H\x1b[JX", ["aaa", "bX"]),
+    "erase the start of the screen": ("aaa\nbbb\nccc\x1b[2;2H\x1b[1JX", ["", " Xb", "ccc"]),
+    "erase the start of a screen that scrolled": ("1\n2\n3\n4\n5\n6\n7\n8\n9\x1b[3;2H\x1b[1JX", ["1", "2", "3", "", "", " X", "7", "8", "9"]),
+    "erase characters": ("abcdef\x1b[2G\x1b[3XZ", ["aZ  ef"]),
+    "erase more characters than there are": ("abcdef\x1b[2G\x1b[99XZ", ["aZ"]),
+    # inserting and deleting
+    "insert characters": ("abcdef\x1b[2G\x1b[3@Z", ["aZ  bcdef"]),
+    "insert characters pushes the end out": ("abcdefghij\x1b[2G\x1b[3@Z", ["aZ  bcdefg"]),
+    "insert characters after the text": ("abc\x1b[8G\x1b[2@Z", ["abc    Z"]),
+    "delete characters": ("abcdef\x1b[2G\x1b[3PZ", ["aZf"]),
+    "delete more characters than there are": ("abcdef\x1b[2G\x1b[99PZ", ["aZ"]),
+    "insert a line": ("a\nb\nc\x1b[2;1H\x1b[LX", ["a", "X", "b", "c"]),
+    "insert a line keeps the column": ("a\nb\nccc\x1b[2;2H\x1b[LX", ["a", " X", "b", "ccc"]),
+    "insert lines pushes the last ones out": ("1\n2\n3\n4\n5\n6\x1b[2;1H\x1b[2LX", ["1", "X", "", "2", "3", "4"]),
+    "insert more lines than the screen has": ("a\nb\nc\x1b[2;1H\x1b[99LX", ["a", "X"]),
+    "delete a line": ("a\nb\nc\x1b[1;1H\x1b[MX", ["X", "c"]),
+    "delete a line keeps the column": ("aaa\nbbb\nccc\x1b[1;2H\x1b[MX", ["bXb", "ccc"]),
+    "delete lines of a screen that scrolled": ("1\n2\n3\n4\n5\n6\n7\n8\n9\x1b[2;1H\x1b[2MX", ["1", "2", "3", "4", "X", "8", "9"]),
+    "delete more lines than there are": ("a\nb\nc\x1b[2;1H\x1b[99MX", ["a", "X"]),
+    # a line longer than the screen goes on at the start of the next one
+    "wrap": ("abcdefghijk", ["abcdefghij", "k"]),
+    "wrap at the bottom": ("1\n2\n3\n4\n5\nabcdefghijkl", ["1", "2", "3", "4", "5", "abcdefghij", "kl"]),
+    "full line then line feed": ("abcdefghij\nX", ["abcdefghij", "X"]),
+    "full line then carriage return and line feed": ("abcdefghij\r\nX", ["abcdefghij", "X"]),
+    # after a full line, the cursor is still on its last column
+    "full line then carriage return": ("abcdefghij\rX", ["Xbcdefghij"]),
+    "full line then backspace": ("abcdefghij\bX", ["abcdefghiX"]),
+    "full line then two backspaces": ("abcdefghij\b\bX", ["abcdefghXj"]),
+    "full line then tab": ("abcdefghij\tX", ["abcdefghij", "X"]),
+    "full line then forward": ("abcdefghij\x1b[CX", ["abcdefghiX"]),
+    "full line then back": ("abcdefghij\x1b[DX", ["abcdefghiX"]),
+    "full line then up": ("1\nabcdefghij\x1b[AX", ["1        X", "abcdefghij"]),
+    "full line then down": ("abcdefghij\x1b[BX", ["abcdefghij", "         X"]),
+    "full line then column": ("abcdefghij\x1b[10GX", ["abcdefghiX"]),
+    "full line then position": ("abcdefghij\x1b[1;10HX", ["abcdefghiX"]),
+    "full line then line": ("abcdefghij\x1b[2dX", ["abcdefghij", "", "X"]),
+    "full line then save and restore": ("abcdefghij\x1b7\r\x1b8X", ["abcdefghiX"]),
+    "full line then erase to the end": ("abcdefghij\x1b[KX", ["abcdefghij", "X"]),
+    "full line then erase the start": ("abcdefghij\x1b[1KX", ["", "X"]),
+    "full line then erase a character": ("abcdefghij\x1b[XY", ["abcdefghij", "Y"]),
+    "full line then delete a character": ("abcdefghij\x1b[PY", ["abcdefghij", "Y"]),
+    "full line then insert a character": ("abcdefghij\x1b[@Y", ["abcdefghij", "Y"]),
+    "full line then insert a line": ("abcdefghij\x1b[LX", ["", "Xbcdefghij"]),
+    "full line then a color": ("abcdefghij\x1b[31mX", ["abcdefghij", "X"]),
+    "full line then a window title": ("abcdefghij\x1b]0;t\x07X", ["abcdefghij", "X"]),
+    # the screen scrolls, and the cursor stays on it
+    "up stops at the top of a screen that scrolled": ("1\n2\n3\n4\n5\n6\n7\n8\x1b[9AX", ["1", "2", "3X", "4", "5", "6", "7", "8"]),
+    "down stops at the bottom and does not scroll": ("1\n2\n3\n4\n5\n6\n7\n8\x1b[9BX\x1b[9BY", ["1", "2", "3", "4", "5", "6", "7", "8XY"]),
+    "new line at the bottom": ("1\n2\n3\n4\n5\n6\x1bEX", ["1", "2", "3", "4", "5", "6", "X"]),
+    "index at the bottom": ("1\n2\n3\n4\n5\n6abc\x1bDX", ["1", "2", "3", "4", "5", "6abc", "    X"]),
+    "restore on a screen that scrolled": ("1\n2\x1b7\n3\n4\n5\n6\n7\n8\n9\x1b8X", ["1", "2", "3", "4", "5X", "6", "7", "8", "9"]),
+    # the screen of full-screen programs
+    "alternate screen": ("main\x1b[?1049halt\x1b[?1049lX", ["mainX"]),
+    "alternate screen still shown": ("main\n\x1b[?1049halt", ["", "alt"]),
+    "alternate screen with other modes": ("main\x1b[?25;1049halt\x1b[?25;1049lX", ["mainX"]),
+    "alternate screen asked twice": ("main\x1b[?1049ha\x1b[?1049hb\x1b[?1049lX", ["mainX"]),
+    "alternate screen left without entering": ("main\x1b[?1049lX", ["mainX"]),
+    "alternate screen left twice": ("main\x1b[?1049halt\x1b[?1049l\x1b[4;1Hlow\x1b[?1049lX", ["mainX", "", "", "low"]),
+    "alternate screen entered the older way": ("main\x1b[?47halt\x1b[3;3H\x1b[?1049lX", ["main", "", "  X"]),
+    "alternate screen after scrolling": ("1\n2\n3\n4\n5\n6\n7\n8\x1b[?1049halt\x1b[?1049lX", ["1", "2", "3", "4", "5", "6", "7", "8X"]),
+    "older alternate screen leaves the cursor where it is": ("main\n\x1b[?47halt\x1b[3;3H\x1b[?47lX", ["main", "", "  X"]),
+    "another older alternate screen": ("main\x1b[?1047halt\x1b[?1047lX", ["main   X"]),
+    # what a terminal obeys without showing anything
+    "cursor keys mode": ("a\x1b[?1hb\x1b[?1lc", ["abc"]),
+    "cursor hidden, pasting mode": ("a\x1b[?25lb\x1b[?2004hc", ["abc"]),
+    "cursor shape": ("a\x1b[2 qb", ["ab"]),
+    "window title": ("a\x1b]0;title\x07b", ["ab"]),
+    "window title on two lines": ("a\x1b]0;ti\ntle\x07b", ["ab"]),
+    "clipboard on two lines": ("a\x1b]52;c;QUJD\nREVG\x1b\\b", ["ab"]),
+    "hyperlink": ("a\x1b]8;;http://x\x1b\\b\x1b]8;;\x1b\\c", ["abc"]),
+    "device control string": ("a\x1bPq#0\x1b\\b", ["ab"]),
+    "device control string on two lines": ("a\x1bPq\n#0\x1b\\b", ["ab"]),
+    "character sets": ("a\x1b(Bb\x1b)0c", ["abc"]),
+    "shift out, shift in": ("a\x0eb\x0fc", ["abc"]),
+    "bell, NUL, DEL": ("a\x07b\x00c\x7fd", ["abcd"]),
+    "sequence cut by the end of the capture": ("abc\x1b[12", ["abc"]),
+    # characters that take no column
+    "accent after its letter": (f"e{ACUTE}x", [f"e{ACUTE}x"]),
+    "accent at the end of a full line": (f"abcdefghie{ACUTE}X", [f"abcdefghie{ACUTE}", "X"]),
+    "accent without a letter": (f"{ACUTE}x", ["x"]),
+    # characters that take two columns
+    "wide characters": (f"a{ZHONG}{FACE}b\x1b[7GX", [f"a{ZHONG}{FACE}bX"]),
+    "column after a wide character": (f"{ZHONG}\x1b[3GX", [f"{ZHONG}X"]),
+    "tab after a wide character": (f"{ZHONG}\tx", [f"{ZHONG}      x"]),
+    "wide character at the end of a line": (f"abcdefgh{ZHONG}X", [f"abcdefgh{ZHONG}", "X"]),
+    "wide character with one column left": (f"abcdefghi{ZHONG}X", ["abcdefghi", f"{ZHONG}X"]),
+    "wide characters wrap": (f"a{ZHONG}{WEN}{ZHONG}{WEN}{ZHONG}X", [f"a{ZHONG}{WEN}{ZHONG}{WEN}", f"{ZHONG}X"]),
+    "accent after a wide character": (f"{ZHONG}{ACUTE}x", [f"{ZHONG}{ACUTE}x"]),
+    "writing over a wide character": (f"{ZHONG}{WEN}\rab", [f"ab{WEN}"]),
+    "writing over the first half of a wide character": (f"{ZHONG}{WEN}\ra", [f"a {WEN}"]),
+    "writing over the second half of a wide character": (f"ab{ZHONG}\bX", ["ab X"]),
+    "wide character over a half of two others": (f"{ZHONG}{WEN}\x1b[2G{FACE}", [f" {FACE}"]),
+    "wide character over narrow ones": (f"abcd\r{ZHONG}", [f"{ZHONG}cd"]),
+    "erasing from the second half of a wide character": (f"a{ZHONG}b\x1b[3G\x1b[K", [f"a{ZHONG}"]),
+    "inserting in a wide character": (f"a{ZHONG}b\x1b[3G\x1b[@", [f"a{ZHONG} b"]),
+    # a program can keep rows still, for a progress bar under what it prints: only the others scroll
+    "rows that scroll, from the top": ("\x1b[1;3ra\nb\nc\nd\ne", ["a", "b", "c", "d", "e"]),
+    "a row below the ones that scroll stays": ("\x1b[1;3r\x1b[5;1Hstatus\x1b[1;1Ha\nb\nc\nd\ne", ["a", "b", "c", "d", "e", "", "status"]),
+    "first row 0 is the first row": ("\x1b[0;3ra\nb\nc\nd", ["a", "b", "c", "d"]),
+    "a line wraps at the last row that scrolls": ("\x1b[1;2rabcdefghijklmnopqrstuvwxyz", ["abcdefghij", "klmnopqrst", "uvwxyz"]),
+    "choosing the rows sends the cursor home": ("abc\x1b[2;4rX", ["Xbc"]),
+    "rows given the wrong way round": ("abc\x1b[4;2rX", ["abcX"]),
+    "one row cannot scroll": ("abc\x1b[3;3rX", ["abcX"]),
+    "all the rows scroll again": ("\x1b[2;4r\x1b[r1\n2\n3\n4\n5\n6\n7\n8", ["1", "2", "3", "4", "5", "6", "7", "8"]),
+    "up stops at the rows that scroll": ("\x1b[2;4r\x1b[3;1Hx\x1b[9AX", ["", " X", "x"]),
+    "up from above the rows that scroll": ("\x1b[3;5r\x1b[2;1Hx\x1b[9AX", [" X", "x"]),
+    "down stops at the rows that scroll": ("\x1b[2;4r\x1b[3;1Hx\x1b[9BX", ["", "", "x", " X"]),
+    "down from below the rows that scroll": ("\x1b[1;3r\x1b[4;1Hx\x1b[9BX", ["", "", "", "x", "", " X"]),
+    "previous line stops at the rows that scroll": ("\x1b[2;4r\x1b[4;3Hx\x1b[9FX", ["", "X", "", "  x"]),
+    "next line stops at the rows that scroll": ("\x1b[2;4r\x1b[2;3Hx\x1b[9EX", ["", "  x", "", "X"]),
+    "a position is counted from the top of the screen": ("\x1b[3;5r\x1b[1;1HX\x1b[6;1HY", ["X", "", "", "", "", "Y"]),
+    "one line up scrolls the rows the other way": ("\x1b[2;4r\x1b[2;1Ha\nb\nc\x1b[2;1H\x1bMX", ["", "X", "a", "b"]),
+    "one line up above the rows that scroll": ("\x1b[3;5r\x1b[1;1Ha\x1bMX", ["aX"]),
+    "inserting a line below the rows that scroll": ("\x1b[2;3r\x1b[5;1Ha\x1b[LX", ["", "", "", "", " X", "a"]),
+    "scrolling up": ("1\n2\n3\x1b[2SX", ["1", "2", "3", "", " X"]),
+    "scrolling down": ("1\n2\n3\x1b[2TX", ["", "", "1X", "2", "3"]),
+    "scrolling down some rows": ("\x1b[2;4r\x1b[1;1H1\n2\n3\n4\x1b[TX", ["1", "", "2", "3X"]),
+    # a program can ask that a full line does not go on at the next one
+    "no wrap": ("\x1b[?7labcdefghijklmn\x1b[?7h", ["abcdefghin"]),
+    "no wrap, then wrap again": ("\x1b[?7labcdefghijkl\x1b[?7hXY", ["abcdefghiX", "Y"]),
+    "no wrap, wide character that has no room": (f"\x1b[?7labcdefghi{ZHONG}X", ["abcdefghiX"]),
+    "no wrap, tab": ("\x1b[?7labcdefgh\tX\tY", ["abcdefgh Y"]),
+    "sequence cut short by another one": ("a\x1b[12\x1b[1mb", ["ab"]),
+}
+
+
+@pytest.mark.parametrize(("raw", "expected"), LIKE_A_TERMINAL.values(), ids=LIKE_A_TERMINAL.keys())
+def test_screen_shows_what_a_terminal_shows(raw, expected):
+    assert small(raw) == expected
+
+
+@pytest.mark.parametrize("name", sorted(path.stem for path in CAPTURES.glob("*.ansi")))
+def test_recorded_outputs_show_their_last_state(name):
+    # each .txt is the screen of tmux once the .ansi, recorded from the real program, was written to it
+    raw = (CAPTURES / f"{name}.ansi").read_bytes().decode()
+    assert plain(raw) == (CAPTURES / f"{name}.txt").read_text(encoding="utf-8").splitlines()
+
+
+def test_a_line_that_is_drawn_again_keeps_its_last_colors():
+    lines = output_lines((CAPTURES / "uv-run.ansi").read_bytes().decode(), 120)
+    assert lines[0] == [("      ", None, False), ("Built", GREEN, True), (" demo", None, False), (" @ file:///home/user/demo", DIM, False)]
+    assert lines[1] == [("Uninstalled ", DIM, False), ("1 package", DIM, True), (" ", None, False), ("in 0.48ms", DIM, False)]
+
+
+def test_clearing_the_screen_leaves_what_comes_after():
+    assert small("before\n\x1b[H\x1b[2Jafter") == ["after"]
+    assert small("before\n\x1b[H\x1b[Jafter") == ["after"]  # from the top, erasing to the end is erasing all
+    assert small("before\n\x1bcafter") == ["after"]  # full reset
+    # a picture has no scrollback: the lines that left the screen go too, with or without the sequence that erases them
+    assert small("1\n2\n3\n4\n5\n6\n7\n8\n\x1b[H\x1b[2Jafter") == ["after"]
+    assert small("1\n2\n3\n4\n5\n6\n7\n8\n\x1b[H\x1b[2J\x1b[3Jafter") == ["after"]
+    assert small("1\n2\n3\n4\n5\n6\n7\n8\x1b[3J") == ["3", "4", "5", "6", "7", "8"]
+    assert small("ab\x1b[2Jc") == ["  c"]  # the cursor does not move
+
+
+def test_a_string_that_is_never_ended_stops_with_its_line():
+    # a terminal waits for the end of the string, and shows nothing until then: a picture of a capture that was cut would lose its end
+    assert small("a\x1b]0;title\nb\x1b[1mc") == ["a", "bc"]
+    assert small("a\x1bPq\nb") == ["a", "b"]
+
+
+def test_concealed_text_takes_its_place_and_is_not_shown():
+    # a password that a program echoes this way: tmux 3.2a hides it on the screen too, and gives it in the text that it copies
+    assert small("\x1b[8mpw\x1b[28m|\x1b[8mx\N{CJK UNIFIED IDEOGRAPH-4E2D}\x1b[0m|y") == ["  |   |y"]
+
+
+def test_lines_that_leave_rows_that_scroll_under_the_top_are_lost():
+    # the picture shows the screen: tmux 3.2a keeps these lines too, above the first row, which never held them
+    assert small("\x1b[2;4ra\nb\nc\nd\ne\nf") == ["a", "d", "e", "f"]
+    assert small("\x1b[2;4r\x1b[1;1H1\n2\n3\n4\n5\x1b[3;1H\x1b[LX") == ["1", "3", "X", "4"]  # a line is inserted
+    assert small("\x1b[2;4r\x1b[1;1H1\n2\n3\n4\n5\x1b[2;1H\x1b[MX") == ["1", "X", "5"]  # a line is deleted
+    assert small("\x1b[2;4r\x1b[1;1H1\n2\n3\n4\x1b[SX") == ["1", "3", "4", " X"]
+
+
+def test_a_progress_bar_under_the_output_stays_under_it():
+    # what apt writes around dpkg, recorded from apt 2.4.8: the last row of the screen is kept for the bar
+    lines = "".join(f"line {i}\n" for i in range(1, 48))
+    start, end = "\n\x1b7\x1b[0;49r\x1b8\x1b[1A", "\n\x1b7\x1b[0;50r\x1b8\x1b[1A\x1b[J"
+    steps = "".join(
+        f"\x1b7\x1b[50;0f\x1b[42m\x1b[30mProgress: [ {i}0%]\x1b[49m\x1b[39m [#####.....] \x1b8Unpacking package{i} (1.0) ...\n" for i in range(1, 7)
+    )
+    assert plain(lines + start + steps + end)[45:] == ["line 46", "line 47", *(f"Unpacking package{i} (1.0) ..." for i in range(1, 7))]
+    assert plain(lines + start + steps)[-3:] == ["Unpacking package6 (1.0) ...", "", "Progress: [ 60%] [#####.....]"]  # while it runs, the bar is there
+
+
+def test_box_drawing_character_set():
+    assert small("\x1b(0lqqk\x1b(B x q") == ["┌──┐ x q"]
+    assert small("\x1b)0a\x0eqx\x0fq") == ["a─│q"]  # the second set, used between two shifts
+    assert [ord(char) for char in small("\x1b(0`afgjklmnopqrstuvwxyz{|}~")[0][:6]] == [0x25C6, 0x2592, 0xB0, 0xB1, 0x2518, 0x2510]
+
+
+def test_erasing_to_the_end_of_the_screen_keeps_the_lines_that_left_it():
+    # a program that draws its lines again goes up, then erases: the cursor was not sent to the corner, nothing is cleared
+    assert small("1\n2\n3\n4\n5\n6\n7\n8\x1b[5A\r\x1b[Jafter") == ["1", "2", "after"]
+    assert small("1\n2\n3\n4\n5\n6\n7\n8\n\x1b[H\x1b[0m\x1b[?25l\x1b[Jafter") == ["after"]  # a color or a mode between the two changes nothing
+    assert small("1\n2\n3\n4\n5\n6\n7\n8\x1b[HX\r\x1b[Jafter") == ["1", "2", "after"]  # something was written since
+
+
+def test_inserting_characters_up_to_the_end_of_the_line_erases_it():
+    assert small("abcdef\x1b[2G\x1b[99@Z") == ["aZ"]  # as xterm does (tmux 3.2a leaves the line as it is)
+
+
+def test_what_a_terminal_would_answer_or_set_up_is_dropped():
+    assert small("a\x1b[5nb\x1b[cc\x1b[!pd") == ["abcd"]  # status report, device attributes, soft reset
+    assert small("a\x1b[>4;2mb\x1b=c\x1b>d") == ["abcd"]  # ends with m but is not a color; keypad modes
+    assert small("a\x1b") == ["a"]  # stray escape character
+    assert plain("\x00usage: nxc") == ["usage: nxc"]  # NUL
+
+
+def test_the_screen_is_as_high_as_the_terminal_of_a_command():
+    raw = "\n".join(str(i) for i in range(60)) + "\x1b[100AX"  # 60 lines: the first 10 left the screen
+    assert plain(raw)[9:12] == ["9", "10X", "11"]
+    assert ROWS == 50
+
+
+def test_carriage_return_writes_over_the_line():
+    assert plain("10%\r50%\r100% done\nnext") == ["100% done", "next"]
+    assert plain("hello\rhi\nnext") == ["hillo", "next"]
+
+
+def test_crlf_line_endings():
+    assert plain("one\r\ntwo\r\n\r\n") == ["one", "two"]
+
+
+def test_blank_lines_are_kept_except_at_the_end():
+    assert plain("\none\n\ntwo\n\n\n") == ["", "one", "", "two"]
+    assert plain("one\n\x1b[0m\n") == ["one"]
+    assert plain("") == []
+
+
+def test_blanks_at_the_end_of_a_line_are_dropped():
+    assert output_lines("a  \n   \nb\x1b[1m   \x1b[0m\n   \n", 120) == [[("a", None, False)], [], [("b", None, False)]]
+    assert plain("progress 50%\r            \rdone\n") == ["done"]  # a line erased with spaces
+
+
+def test_tabs_go_to_the_next_multiple_of_8():
+    assert plain("a\tb\n\tmodified:   x.py\n12345678\tc") == ["a       b", "        modified:   x.py", "12345678        c"]
+
+
+def test_docker_layers_show_their_last_status_once():
+    raw = "latest: Pulling from x\n32aac0379a42: Pulling fs layer\n72e76822273a: Pulling fs layer\n32aac0379a42: Download complete\n32aac0379a42: Pull complete\n72e76822273a: Pull complete\nDigest: sha256:fd72"
+    assert plain(raw) == ["latest: Pulling from x", "32aac0379a42: Pull complete", "72e76822273a: Pull complete", "Digest: sha256:fd72"]
+    # a second pull shows its own layers, the ones of the first pull too
+    assert plain(raw + "\n" + raw.replace("Pull complete", "Already exists")) == [
+        "latest: Pulling from x", "32aac0379a42: Pull complete", "72e76822273a: Pull complete", "Digest: sha256:fd72",
+        "latest: Pulling from x", "32aac0379a42: Already exists", "72e76822273a: Already exists", "Digest: sha256:fd72",
+    ]  # fmt: skip
+    push = "The push refers to repository [x/y]\n5f70bf18a086: Preparing\n5f70bf18a086: Pushing\n5f70bf18a086: Pushed\nlatest: digest: sha256:ab size: 1"
+    assert plain(push) == ["The push refers to repository [x/y]", "5f70bf18a086: Pushed", "latest: digest: sha256:ab size: 1"]
+
+
+def test_lines_that_only_look_like_docker_layers_are_all_kept():
+    log = ["202612051310: backup started", "202612051310: 4212 files copied", "202612051310: backup done", "cafe0123beef: Pull request merged"]
+    assert plain("\n".join(log * 2)) == log * 2
+
+
+@pytest.mark.parametrize(
+    ("code", "color"),
+    [
+        ("30", DIM), ("31", RED), ("32", GREEN), ("33", YELLOW), ("34", BLUE), ("35", PURPLE), ("36", CYAN), ("37", FG),
+        ("90", DIM), ("91", RED), ("92", GREEN), ("93", YELLOW), ("94", BLUE), ("95", PURPLE), ("96", CYAN), ("97", WHITE),
+        ("38;5;1", RED), ("38;5;15", WHITE),  # 256 colors: the first 16 are the ANSI ones, with the colors of the theme
+        ("38;5;16", "#000000"), ("38;5;21", "#0000ff"), ("38;5;46", "#00ff00"), ("38;5;196", "#ff0000"), ("38;5;231", "#ffffff"),  # then a color cube
+        ("38;5;203", "#ff5f5f"), ("38;5;183", "#d7afff"), ("38;5;111", "#87afff"),
+        ("38;5;232", "#080808"), ("38;5;244", "#808080"), ("38;5;255", "#eeeeee"),  # then grays
+        ("38;2;255;0;0", "#ff0000"), ("38;2;88;166;255", "#58a6ff"), ("38;2;1;2;3", "#010203"), ("38;2;300;0;0", "#ff0000"),  # red, green, blue
+        ("38:5:203", "#ff5f5f"), ("38:2:1:2:3", "#010203"), ("38:2::1:2:3", "#010203"),  # the same, written with colons
+        ("2", DIM),
+        ("2;33", YELLOW),  # dim does not change a color
+        ("38;5;203;39", None), ("31;0", None), ("31;", None),  # back to the default
+        ("38", None), ("38;5", None), ("38;5;256", None), ("38;2;1;2", None), ("38;7", None), ("38;5;", None), ("38:5", None),  # not well formed
+    ],
+)  # fmt: skip
+def test_colors(code, color):
+    assert output_lines(f"\x1b[{code}mtext\x1b[0m", 120) == [[("text", color, False)]]
+
+
+def test_bold_and_reset():
+    assert output_lines("a \x1b[1;31mb\x1b[0m c \x1b[1md\x1b[m", 120) == [[("a ", None, False), ("b", RED, True), (" c ", None, False), ("d", None, True)]]
+    assert output_lines("\x1b[1;2mx\x1b[22my", 120) == [[("x", DIM, True), ("y", None, False)]]
+
+
+def test_codes_after_a_color_are_read():
+    assert output_lines("\x1b[38;5;203;1mtext", 120) == [[("text", "#ff5f5f", True)]]
+    assert output_lines("\x1b[38;2;1;2;3;1mtext", 120) == [[("text", "#010203", True)]]
+    assert output_lines("\x1b[48;5;22;31mtext", 120) == [[("text", RED, False)]]
+    assert output_lines("\x1b[48;2;1;2;3;1mtext", 120) == [[("text", None, True)]]
+    assert output_lines("\x1b[58:5:9;4:3;32mtext", 120) == [[("text", GREEN, False)]]  # underline color and style
+
+
+def test_default_foreground_code_gives_the_default_color():
+    assert output_lines("\x1b[31mred\x1b[39m plain", 120) == [[("red", RED, False), (" plain", None, False)]]
+
+
+def test_background_and_other_styles_are_ignored():
+    assert output_lines("\x1b[41mtext\x1b[0m", 120) == [[("text", None, False)]]
+    assert output_lines("\x1b[3;4;7;9mtext\x1b[0m", 120) == [[("text", None, False)]]
+
+
+def test_a_color_stays_on_across_lines_until_reset():
+    assert output_lines("\x1b[31mred\nstill red\x1b[0m\nplain", 120) == [[("red", RED, False)], [("still red", RED, False)], [("plain", None, False)]]
+
+
+def test_text_of_the_same_style_makes_one_run():
+    assert output_lines("\x1b[31ma\x1b[0m\x1b[31mb\x1b[0m \x1b[1mc\x1b[0m\x1b[1md", 120) == [[("ab", RED, False), (" ", None, False), ("cd", None, True)]]
+
+
+def test_colors_follow_the_characters_that_move():
+    assert output_lines("\x1b[31mabc\x1b[0mdef\x1b[1G\x1b[2P", 120) == [[("c", RED, False), ("def", None, False)]]
+    assert output_lines("\x1b[31mred\x1b[0m\rX", 120) == [[("X", None, False), ("ed", RED, False)]]
+    assert output_lines("\x1b[31ma\x1b7\x1b[0mb\x1b8c", 120) == [[("ac", RED, False)]]  # the saved cursor keeps its color
+    assert output_lines("\x1b[31mmain\x1b[?1049h\x1b[0malt\x1b[?1049lX", 120) == [[("mainX", RED, False)]]  # and so does the main screen
+
+
+def test_urls_and_handles_are_colored_in_uncolored_text_only():
+    assert output_lines("by @mpgn_x64, see https://example.com/doc now", 120) == [
+        [("by ", None, False), ("@mpgn_x64", PURPLE, False), (", see ", None, False), ("https://example.com/doc", BLUE, False), (" now", None, False)]
+    ]
+    assert output_lines("\x1b[32m@green https://example.com\x1b[0m", 120) == [[("@green https://example.com", GREEN, False)]]
+
+
+def test_the_at_sign_of_an_address_is_not_a_handle():
+    assert output_lines("origin  git@github.com:mpgn/pyclishot.git, mail me@example.com", 120) == [
+        [("origin  git@github.com:mpgn/pyclishot.git, mail me@example.com", None, False)]
+    ]
+    assert output_lines("(@handle)", 120) == [[("(", None, False), ("@handle", PURPLE, False), (")", None, False)]]
+
+
+def test_bold_text_stays_bold_around_a_highlight():
+    assert output_lines("\x1b[1msee https://example.com\x1b[0m", 120) == [[("see ", None, True), ("https://example.com", BLUE, True)]]
+
+
+def test_lone_ellipsis_is_dim():
+    assert output_lines("text\n    …", 120) == [[("text", None, False)], [("    …", DIM, False)]]
+    assert output_lines("wait…", 120) == [[("wait…", None, False)]]
+
+
+def test_long_lines_wrap_and_keep_their_colors():
+    assert plain("abcdefghij", cols=4) == ["abcd", "efgh", "ij"]
+    assert plain("abcd", cols=4) == ["abcd"]
+    assert output_lines("ab\x1b[31mcdef\x1b[0mgh", 4) == [[("ab", None, False), ("cd", RED, False)], [("ef", RED, False), ("gh", None, False)]]
+
+
+def test_huge_counts_are_harmless():
+    # as many lines as the screen has are inserted: the first one leaves it
+    assert small("ab\x1b[99999999999999999999L\x1b[99999999999999999999@X\x1b[99999999999999999999b") == ["  XXXXXXXX"]
+    digits = "7" * 5000  # more than Python agrees to read as a number
+    assert small(f"a\x1b[{digits}mb\x1b[38;5;{digits}mc\x1b[38;2;{digits};1;1md\x1b[{digits}Ce") == ["abcd     e"]
+
+
+def test_many_accents_on_one_character_take_no_time():
+    assert len(output_lines("e" + ACUTE * 200_000 + "x", 120)[0][0][0]) < 50  # the cell keeps the first ones
+
+
+def test_prompt_line():
+    assert prompt_line("git log -8") == [("❯ ", GREEN, True), ("git log -8", WHITE, True)]
+    assert prompt_line("docker pull ghcr.io/x/y", ["ghcr.io/x/y"]) == [("❯ ", GREEN, True), ("docker pull ", WHITE, True), ("ghcr.io/x/y", CYAN, True)]
+    assert prompt_line("a.b a+b", ["a.b", "+", ""]) == [("❯ ", GREEN, True), ("a.b", CYAN, True), (" a", WHITE, True), ("+", CYAN, True), ("b", WHITE, True)]
+
+
+def test_a_command_longer_than_the_terminal_goes_on_at_the_next_line():
+    lines = window([("echo " + "x" * 30 + " host", "ok\n")], ["host"], cols=20)
+    assert lines == [
+        [("❯ ", GREEN, True), ("echo " + "x" * 13, WHITE, True)],
+        [("x" * 17 + " ", WHITE, True), ("ho", CYAN, True)],
+        [("st", CYAN, True)],
+        [("ok", None, False)],
+    ]
+    wide = window([(ZHONG * 12, "")], cols=20)  # a wide character does not sit astride two lines
+    assert ["".join(text for text, _, _ in line) for line in wide] == ["❯ " + ZHONG * 9, ZHONG * 3]
+
+
+def test_only_the_first_lines_of_an_output_are_shown_when_asked():
+    def texts(head):
+        return ["".join(text for text, _, _ in line) for line in window([("one", "1\n2\n\n\n5\n6\n"), ("two", "a\nb\n")], head=head)]
+
+    assert texts(2) == ["❯ one", "1", "2", "…", "", "❯ two", "a", "b"]  # each output has its own count
+    assert texts(4) == ["❯ one", "1", "2", "…", "", "❯ two", "a", "b"]  # no blank line before the mark
+    assert texts(5) == ["❯ one", "1", "2", "", "", "5", "…", "", "❯ two", "a", "b"]
+    assert texts(6) == texts(None) == ["❯ one", "1", "2", "", "", "5", "6", "", "❯ two", "a", "b"]
+    assert texts(1) == ["❯ one", "1", "…", "", "❯ two", "a", "…"]
+    assert window([("cmd", "1\n2\n")], head=1)[-1] == [("…", DIM, False)]
+    # a line longer than the terminal counts for the lines that it takes, and an output that was cut there by hand keeps its own mark
+    assert ["".join(text for text, _, _ in line) for line in window([("cmd", "x" * 25 + "\nend\n")], cols=10, head=2)] == ["❯ cmd", "x" * 10, "x" * 10, "…"]
+    assert window([("cmd", "1\n  …\n3\n")], head=2)[1:] == [[("1", None, False)], [("  …", DIM, False)]]
+
+
+def test_only_the_last_lines_of_an_output_or_both_ends_are_shown_when_asked():
+    def texts(raw="1\n2\n3\n\n\n6\n7\n8\n", **ends):
+        return ["".join(text for text, _, _ in line) for line in window([("cmd", raw)], **ends)][1:]
+
+    assert texts(tail=2) == ["…", "7", "8"]
+    assert texts(tail=4) == ["…", "6", "7", "8"]  # no blank line after the mark
+    assert texts(tail=8) == texts(tail=20) == texts()
+    assert texts(head=2, tail=2) == ["1", "2", "…", "7", "8"]
+    assert texts(head=4, tail=1) == ["1", "2", "3", "…", "8"]
+    assert texts(head=1, tail=4) == ["1", "…", "6", "7", "8"]
+    assert texts(head=4, tail=4) == texts(head=3, tail=5) == texts(head=20, tail=20) == texts()  # the two ends meet: nothing is missing
+    assert texts(head=3, tail=4) == ["1", "2", "3", "…", "6", "7", "8"]  # one blank line is missing
+    assert texts("1\n2\n…\n4\n5\n", head=1, tail=2) == ["1", "…", "4", "5"]  # the mark of an output that was cut there by hand is not doubled
+    assert window([("cmd", "1\n2\n3\n")], tail=1)[1] == [("…", DIM, False)]
+
+
+def test_window_separates_blocks_with_a_blank_line():
+    lines = window([("first", "1\n"), ("second", "2\n")])
+    assert ["".join(text for text, _, _ in line) for line in lines] == ["❯ first", "1", "", "❯ second", "2"]

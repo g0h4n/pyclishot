@@ -1,0 +1,5 @@
+Using CPython 3.13.12
+Creating virtual environment at: .venv
+      Built demo @ file:///home/user/demo
+Installed 1 package in 1ms
+hello from demo

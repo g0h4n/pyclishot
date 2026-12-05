@@ -1,0 +1,4 @@
+      Built demo @ file:///home/user/demo
+Uninstalled 1 package in 0.48ms
+Installed 1 package in 1ms
+hello from demo
