@@ -26,7 +26,10 @@ DOCKER = [
 ]  # fmt: skip
 PYTEST = ["--cols", "110", "--head", "6", "--tail", "3", "pytest --no-header -v tests/test_svg.py", f"@{EXAMPLES / 'pytest/pytest.ansi'}"]
 UNICODE = ["-t", "Unicode support — emoji, accents, 日本語, 한국어", "./build-docs.sh", f"@{EXAMPLES / 'unicode/docs.ansi'}"]
-SYSTEM_FONTS = ("unicode/unicode",)  # the examples with characters that the font of pyclishot lacks: each machine draws them with its own fonts
+SYSTEM_FONTS = (
+    "unicode/unicode",
+    "unicode/unicode-light",
+)  # the examples with characters that the font of pyclishot lacks: each machine draws them with its own fonts
 PYTHON = f'"{sys.executable}"'
 LEAVE_A_TRACE = f"{PYTHON} -c \"open('ran', 'w')\""  # a command that creates the file "ran"
 WIDE = ["--cols", "1000"]  # a terminal where a command stays on one line, however long the path of Python is
@@ -43,7 +46,14 @@ def shown(svg_path):
 
 @pytest.mark.parametrize(
     ("name", "args"),
-    [("git/git", GIT), ("git/git-light", ["--light", *GIT]), ("docker/docker", DOCKER), ("pytest/pytest", PYTEST), ("unicode/unicode", UNICODE)],
+    [
+        ("git/git", GIT),
+        ("git/git-light", ["--light", *GIT]),
+        ("docker/docker", DOCKER),
+        ("pytest/pytest", PYTEST),
+        ("unicode/unicode", UNICODE),
+        ("unicode/unicode-light", ["--light", *UNICODE]),
+    ],
 )
 def test_examples_are_reproduced(tmp_path, capsys, name, args):
     out = tmp_path / "shot.png"

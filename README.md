@@ -10,6 +10,12 @@ Clean screenshots of real terminal output, in one command.
   <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/unicode/unicode.png"
        width="46%" alt="A build log with emoji, accents, Japanese and Korean drawn by pyclishot">
 </p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/git/git-light.png"
+       width="52%" alt="The same output of git log drawn by pyclishot in a light window">
+  <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/unicode/unicode-light.png"
+       width="46%" alt="The same build log drawn by pyclishot in a light window">
+</p>
 
 ## Why pyclishot
 
@@ -90,16 +96,11 @@ pyclishot -o pytest.png --cols 110 --head 6 --tail 3 "pytest --no-header -v test
 
 ### A light window
 
-For a page or a slide with a light background, `--light` draws the same window with dark text on white:
+For a page or a slide with a light background, `--light` draws the same window with dark text on white, as in the second row of pictures at the top of this page:
 
 ```bash
 pyclishot -o git-light.png --light "git log --oneline --graph -8"
 ```
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/git/git-light.png"
-       width="60%" alt="The output of git log drawn by pyclishot in a light window">
-</p>
 
 Programs choose their colors for a dark screen. In a light window, a color that is too pale to be read on white is drawn darker, with the same hue.
 

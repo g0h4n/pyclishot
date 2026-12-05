@@ -11,6 +11,7 @@ pyclishot -o git-light.png --light "git log --oneline --graph -8" @git.ansi
 
 # unicode: its emoji and its Asian characters are drawn with fonts of your system
 pyclishot -o unicode.png -t "Unicode support — emoji, accents, 日本語, 한국어" "./build-docs.sh" @docs.ansi
+pyclishot -o unicode-light.png --light -t "Unicode support — emoji, accents, 日本語, 한국어" "./build-docs.sh" @docs.ansi
 
 # pytest
 pyclishot -o pytest.png --cols 110 --head 6 --tail 3 "pytest --no-header -v tests/test_svg.py" @pytest.ansi
