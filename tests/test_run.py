@@ -141,14 +141,14 @@ def test_what_a_command_leaves_behind_prints_its_last_output(command, lines):
 
 
 @needs_terminal
-@pytest.mark.parametrize("refused", [(signal.SIGCONT,), (signal.SIGHUP, signal.SIGCONT)])
+@pytest.mark.parametrize("refused", [("SIGCONT",), ("SIGHUP", "SIGCONT")])  # by their names: Windows lacks these signals
 def test_a_system_that_refuses_to_signal_processes_that_have_ended_is_obeyed(monkeypatch, piped, refused):
     # macOS: once the end of the terminal has ended all the processes of the command, telling them more is not permitted
     told = []
 
     def signal_group(group, number, signal_group=os.killpg):
         told.append(number)
-        if number in refused:
+        if signal.Signals(number).name in refused:
             raise PermissionError(1, "Operation not permitted")
         signal_group(group, number)
 
