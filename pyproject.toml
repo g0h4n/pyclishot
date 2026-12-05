@@ -1,6 +1,6 @@
 [project]
 name = "pyclishot"
-version = "0.1.0"
+version = "1.0.0"
 description = "Run a command and get a clean PNG screenshot of its terminal output, colors included."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -11,7 +11,7 @@ authors = [
 ]
 keywords = ["terminal", "screenshot", "cli", "ansi", "svg", "png"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
