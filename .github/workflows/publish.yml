@@ -1,7 +1,7 @@
 name: Publish to PyPI
 
 # Publishes pyclishot to PyPI when a version tag (v*) is pushed.
-# Uses PyPI Trusted Publishing (OIDC) — no API token is stored in the repo.
+# Uses PyPI Trusted Publishing (OIDC): no API token is stored in the repo.
 #
 # One-time setup on PyPI (https://pypi.org/manage/account/publishing/):
 #   PyPI project name : pyclishot

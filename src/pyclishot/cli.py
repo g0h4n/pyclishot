@@ -25,7 +25,7 @@ USAGE = "%(prog)s -o FILE [-t TITLE] [-H TEXT]... [--head N] [--tail N] [--cols 
 EXAMPLES = """\
 examples:
   pyclishot -o git.png "git log --oneline --graph -8"
-  pyclishot -o scan.png -t "nmap — lab" "nmap -sV 10.0.0.5" @scan.txt
+  pyclishot -o scan.png -t "nmap - lab" "nmap -sV 10.0.0.5" @scan.txt
 """
 
 
@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("-o", "--out", required=True, metavar="FILE", help="output PNG, an SVG is written next to it (with a .svg name, only the SVG is written)")
-    p.add_argument("-t", "--title", help='window title, e.g. "git — log": the part after " — " is cyan (default: the first command)')
+    p.add_argument("-t", "--title", help='window title, e.g. "git - log": the part after " - " is cyan (default: the first command)')
     p.add_argument(
         "-H",
         "--highlight",

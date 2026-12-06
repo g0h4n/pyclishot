@@ -57,7 +57,7 @@ pyclishot -o repo.png "git status --short" "git log --oneline -3"
 To draw an output without running its command, put `@` and the name of the file that holds the output after the command:
 
 ```bash
-pyclishot -o docker.png -t "docker — ghcr.io/pennyw0rth/netexec:latest" \
+pyclishot -o docker.png -t "docker - ghcr.io/pennyw0rth/netexec:latest" \
     --highlight ghcr.io/pennyw0rth/netexec \
     "docker pull ghcr.io/pennyw0rth/netexec" @pull.txt \
     "docker run --rm -it -v nxc:/root/.nxc ghcr.io/pennyw0rth/netexec" @run.ansi
@@ -109,7 +109,7 @@ Programs choose their colors for a dark screen. In a light window, a color that 
 | Option | Effect |
 | --- | --- |
 | `-o FILE`, `--out FILE` | The PNG to write. An SVG with the same name is written next to it. If `FILE` ends in `.svg`, only the SVG is written. |
-| `-t TITLE`, `--title TITLE` | The window title. The part after ` — ` (an em dash between two spaces) is shown in cyan. By default the title is the first command, cut short when the title bar has no room for all of it. |
+| `-t TITLE`, `--title TITLE` | The window title. The part after ` - ` (a dash between two spaces) is shown in cyan. By default the title is the first command, in one color, cut short when the title bar has no room for all of it. |
 | `-H TEXT`, `--highlight TEXT` | Show `TEXT` in cyan where a command contains it: the name of an image or of a host, for example. Only the lines of the commands change, not what they print. Repeat the option to give several texts. Write a text that starts with a dash as `--highlight=--rm`. |
 | `--head N` | Draw the first `N` lines only of what each command prints. A dimmed `…` marks the cut. |
 | `--tail N` | Draw the last `N` lines only. With `--head`, the first lines and the last ones are drawn, with the `…` between them. |

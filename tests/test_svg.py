@@ -47,10 +47,12 @@ def test_window_grows_with_a_long_title():
 
 
 def test_title_subject_is_cyan():
-    svg, _, _ = build_svg([], "git — log")
-    assert f'fill="{MUTED_SHADE}">git — <tspan fill="{CYAN_SHADE}">log</tspan></text>' in svg
-    svg, _, _ = build_svg([], "just a title")
-    assert f'fill="{MUTED_SHADE}">just a title</text>' in svg
+    svg, _, _ = build_svg([], "git - log - 8")
+    assert f'fill="{MUTED_SHADE}">git - <tspan fill="{CYAN_SHADE}">log - 8</tspan></text>' in svg
+    svg, _, _ = build_svg([], "just a title, well-named")
+    assert f'fill="{MUTED_SHADE}">just a title, well-named</text>' in svg  # a dash inside a word is not one
+    svg, _, _ = build_svg([], "tar czf - src", fit=True)  # a command, where a dash is an argument
+    assert f'fill="{MUTED_SHADE}">tar czf - src</text>' in svg
 
 
 def test_segments_become_colored_spans():
@@ -73,10 +75,10 @@ def contrast(color, other):
 
 def test_the_light_theme_draws_dark_text_on_a_white_window():
     lines = [[("❯ ", GREEN, True), ("ls", WHITE, True)], [("plain ", None, False), ("red", RED, False)]]
-    svg, width, height = build_svg(lines, "git — log", theme=LIGHT)
-    assert (width, height) == build_svg(lines, "git — log")[1:]
+    svg, width, height = build_svg(lines, "git - log", theme=LIGHT)
+    assert (width, height) == build_svg(lines, "git - log")[1:]
     assert 'rx="12" fill="#ffffff"/>' in svg
-    assert 'fill="#57606a">git — <tspan fill="#1b7c83">log</tspan></text>' in svg
+    assert 'fill="#57606a">git - <tspan fill="#1b7c83">log</tspan></text>' in svg
     assert '<tspan fill="#1a7f37" font-weight="bold">❯ </tspan><tspan fill="#0d1117" font-weight="bold">ls</tspan>' in svg
     assert '<tspan fill="#24292f">plain </tspan><tspan fill="#cf222e">red</tspan>' in svg
     # no text has the shade that it has in the dark theme, and only the dots of the title bar are of the same color
@@ -117,9 +119,9 @@ def test_each_of_the_256_colors_can_be_read_in_the_light_theme_and_keeps_its_hue
 def test_text_cannot_break_the_document():
     # the last two make the renderer drop the rest of the line
     hostile = "<b> & \"quotes\" 'single' ]]> \x00\x07\x1b[31m " + chr(0xD800) + chr(0xFFFE) + chr(0x85) + chr(0x2029)
-    svg, _, _ = build_svg([[(hostile, None, False)]], hostile + " — " + hostile)
+    svg, _, _ = build_svg([[(hostile, None, False)]], hostile + " - " + hostile)
     shown = "<b> & \"quotes\" 'single' ]]> [31m "
-    assert texts(svg) == [f"{shown} — {shown}", shown]
+    assert texts(svg) == [f"{shown} - {shown}", shown]
     svg.encode("utf-8")
 
 
@@ -151,8 +153,8 @@ def test_wide_characters_count_for_two_columns_in_the_width_of_the_window():
 
 
 def test_title_with_a_character_that_the_font_lacks():
-    svg, _, _ = build_svg([], f"{FACE} deploy — prod")
+    svg, _, _ = build_svg([], f"{FACE} deploy - prod")
     assert (
-        f'<tspan x="134.0" fill="{MUTED_SHADE}">{FACE}</tspan><tspan x="149.05" fill="{MUTED_SHADE}"> deploy — </tspan><tspan x="224.3" fill="{CYAN_SHADE}">prod</tspan>'
+        f'<tspan x="134.0" fill="{MUTED_SHADE}">{FACE}</tspan><tspan x="149.05" fill="{MUTED_SHADE}"> deploy - </tspan><tspan x="224.3" fill="{CYAN_SHADE}">prod</tspan>'
         in svg
     )

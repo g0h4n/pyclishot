@@ -14,18 +14,18 @@ from PIL import Image, ImageChops, ImageStat
 
 from pyclishot import __version__, cli
 from pyclishot.cli import main
-from pyclishot.theme import BUTTONS, CYAN, DARK, DIM, LIGHT, WHITE
+from pyclishot.theme import BUTTONS, CYAN, DARK, DIM, LIGHT, MUTED, WHITE
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 GIT_OUTPUT = f"@{EXAMPLES / 'git/git.ansi'}"
 GIT = ["git log --oneline --graph -8", GIT_OUTPUT]
 DOCKER = [
-    "-t", "docker — ghcr.io/pennyw0rth/netexec:latest", "--highlight", "ghcr.io/pennyw0rth/netexec",
+    "-t", "docker - ghcr.io/pennyw0rth/netexec:latest", "--highlight", "ghcr.io/pennyw0rth/netexec",
     "docker pull ghcr.io/pennyw0rth/netexec", f"@{EXAMPLES / 'docker/pull.txt'}",
     "docker run --rm -it -v nxc:/root/.nxc ghcr.io/pennyw0rth/netexec", f"@{EXAMPLES / 'docker/run.ansi'}",
 ]  # fmt: skip
 PYTEST = ["--cols", "110", "--head", "6", "--tail", "3", "pytest --no-header -v tests/test_svg.py", f"@{EXAMPLES / 'pytest/pytest.ansi'}"]
-UNICODE = ["-t", "Unicode support — emoji, accents, 日本語, 한국어", "./build-docs.sh", f"@{EXAMPLES / 'unicode/docs.ansi'}"]
+UNICODE = ["-t", "Unicode support - emoji, accents, 日本語, 한국어", "./build-docs.sh", f"@{EXAMPLES / 'unicode/docs.ansi'}"]
 SYSTEM_FONTS = (
     "unicode/unicode",
     "unicode/unicode-light",
@@ -166,6 +166,8 @@ def test_title_defaults_to_the_first_command(tmp_path):
     out = tmp_path / "shot.svg"
     main(["-o", str(out), " git  log\t-3 ", GIT_OUTPUT, "git status", GIT_OUTPUT])
     assert shown(out)[:2] == ["git log -3", "❯  git  log\t-3"]  # on one line, with single spaces
+    main(["-o", str(out), "tar czf - src | wc -c", GIT_OUTPUT])
+    assert f'fill="{DARK.shade(MUTED)}">tar czf - src | wc -c</text>' in out.read_text(encoding="utf-8")  # the dash of a command starts no cyan part
 
 
 def test_head_keeps_the_first_lines_of_what_each_command_prints(tmp_path, capfd):

@@ -52,8 +52,8 @@ def glow(x: int, y: int, width: int, height: int, color: str) -> list[str]:
 def build_svg(lines: list[Line], title: str, fit: bool = False, theme: Theme = DARK) -> tuple[str, int, int]:
     """Draw a terminal window titled `title` and showing `lines`, with the colors of `theme`: return the SVG, its width and its height.
 
-    The part of the title after " — " is drawn in cyan. A long title widens the window, unless `fit` asks to cut the
-    title to the width that the lines give to the window.
+    The part of the title after " - " is drawn in cyan, and a long title widens the window. `fit` is for a title that
+    nobody wrote, as a command is: it has one color, and it is cut to the width that the lines give to the window.
     """
     lines = [[(text.translate(UNDRAWABLE), color, bold) for text, color, bold in line] for line in lines]
     title = title.translate(UNDRAWABLE)
@@ -84,9 +84,9 @@ def build_svg(lines: list[Line], title: str, fit: bool = False, theme: Theme = D
     for i, color in enumerate(BUTTONS):
         svg.append(f'<circle cx="{OUTER + 22 + i * 20}" cy="{cy}" r="6" fill="{color}"/>')
 
-    head, separator, subject = title.partition(" — ")
-    label = placed([(head + separator, MUTED, False), (subject, CYAN, False)], OUTER + TITLE_X, TITLE_SIZE * ADVANCE, theme)
-    label = label or escape(head) + (f' — <tspan fill="{theme.shade(CYAN)}">{escape(subject)}</tspan>' if subject else "")
+    head, dash, subject = (title, "", "") if fit else title.partition(" - ")  # a command has dashes of its own
+    label = placed([(head + dash, MUTED, False), (subject, CYAN, False)], OUTER + TITLE_X, TITLE_SIZE * ADVANCE, theme)
+    label = label or escape(head + dash) + (f'<tspan fill="{theme.shade(CYAN)}">{escape(subject)}</tspan>' if subject else "")
     svg.append(f'<text x="{OUTER + TITLE_X}" y="{cy + 4.5}" font-size="{TITLE_SIZE}" fill="{theme.shade(MUTED)}">{label}</text>')
 
     y = OUTER + BAR + 24 + 14
