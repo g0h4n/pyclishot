@@ -4,6 +4,8 @@ Clean screenshots of real terminal output, in one command.
 
 `pyclishot` runs your command, records what it prints with its colors, and draws it in a terminal window, dark or light: a PNG ready to post, with an SVG next to it. There is no window to resize and nothing to crop, and every picture has the same look.
 
+It is made mainly for social posts: the picture that you attach to a post on X, LinkedIn or Mastodon. It fits a README, a blog article or slides as well.
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/mpgn/pyclishot/main/examples/git/git.png"
        width="52%" alt="The output of git log drawn by pyclishot">
